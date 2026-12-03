@@ -14,6 +14,10 @@
 
 > Research prototype v0.1.0. Integration tests and security review are required. Post-quantum signatures do not make an entire system quantum-secure. The Docker Compose stack is for an isolated, trusted research lab only.
 
+## Security assurance extensions (experimental)
+
+See [security assurance guide](docs/SECURITY_ASSURANCE.md) for the PBFT-style reference view-change engine, single-signature record batching, independently anchored PKI lifecycle journal, encrypted-volume deployment gate, and hardware/TLS validation tools. These do not establish production readiness or an independent audit.
+
 ## Advanced security integration (experimental)
 
 The [advanced security guide](docs/ADVANCED_SECURITY.md) documents configuration, scope and limitations of encrypted telemetry and outboxes, pinned-root device certificates, rotation/revocation, independent validator voting, scoped credentials, hybrid TLS proxy and witness tooling. The original Docker lab remains intentionally separate. The independent audit is not complete.

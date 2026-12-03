@@ -1,5 +1,7 @@
 # Advanced security integration (experimental)
 
+See the [security assurance extensions](SECURITY_ASSURANCE.md) for later capabilities and remaining limitations.
+
 ## Configuration
 Use a new database, fresh identities and independent secret files. The lab Compose remains deliberately insecure; never publish its ports or Docker socket. Non-lab gateway requires:
 - QEDGECHAIN_STORAGE_KEY_FILE: raw 32 random bytes, distinct per database.
