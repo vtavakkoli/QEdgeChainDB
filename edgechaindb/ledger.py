@@ -4,6 +4,7 @@ import sqlite3
 import os
 from pathlib import Path
 from .advanced_security import verify_checkpoint
+from .validator_node import load_members, durable_block_vote
 import time
 from typing import Any
 
@@ -44,6 +45,15 @@ class EdgeChainLedger:
                 raise ValueError("unsupported cryptographic policy")
         if database.execute_read("SELECT 1 FROM devices WHERE length(public_key) != ? LIMIT 1", (PUBLIC_KEY_BYTES,)) or database.execute_read("SELECT 1 FROM authorities WHERE length(public_key) != ? LIMIT 1", (PUBLIC_KEY_BYTES,)) or database.execute_read("SELECT 1 FROM blocks WHERE version != ? LIMIT 1", (PROTOCOL_VERSION,)) or database.execute_read("SELECT 1 FROM events WHERE length(event_hash) != 48 OR length(signature) != 3309 LIMIT 1", ()):
             raise ValueError("legacy database rejected; use fresh QEdgeChainDB storage")
+        self.members = load_members()
+        if self.members:
+            if quorum_threshold != (2*len(self.members))//3+1:
+                raise ValueError("fixed membership requires >2/3 quorum")
+            ledger_id=os.getenv("QEDGECHAIN_LEDGER_ID")
+            if not ledger_id:
+                raise ValueError("ledger ID required for independent validators")
+            self.policy["ledger_id"]=ledger_id
+            self.policy["membership"]=sha384(dumps(self.members))
         self.policy_hash = sha384(dumps(self.policy))
 
     @staticmethod
@@ -76,6 +86,8 @@ class EdgeChainLedger:
             raise ValueError("authority_id must contain 1 to 128 characters")
         if len(public_key) != PUBLIC_KEY_BYTES:
             raise ValueError("ML-DSA-65 public key must be 1952 bytes")
+        if self.members and self.members.get(authority_id)!=public_key:
+            raise ValueError("authority not in pinned membership")
         identifier = key_id(public_key)
         created = self.database.register_authority(
             authority_id, public_key, identifier, self._now_ms()
@@ -121,6 +133,8 @@ class EdgeChainLedger:
         authorities = [(row["authority_id"], row["public_key"]) for row in rows]
         if len({key for _, key in authorities}) != len(authorities):
             raise ValueError("duplicate authority public keys are forbidden")
+        if self.members and dict(authorities)!=self.members:
+            raise ValueError("active membership differs from pinned manifest")
         if len(authorities) < self.quorum_threshold:
             raise ValueError(
                 f"need at least {self.quorum_threshold} active authorities; "
@@ -219,7 +233,13 @@ class EdgeChainLedger:
         if actual_public != expected_public:
             raise ValueError("authority private key does not match snapshot")
 
-        signature = private_key.sign(block["block_hash"])
+        if self.members:
+            vote_path=os.getenv("QEDGECHAIN_VALIDATOR_STATE")
+            if not vote_path:
+                raise ValueError("durable validator state required")
+            signature=durable_block_vote(self, height, authority_id, private_key, vote_path)
+        else:
+            signature = private_key.sign(block["block_hash"])
         if not verify_signature(expected_public, signature, block["block_hash"]):
             raise RuntimeError("generated authority signature failed verification")
         return self.database.insert_block_signature(
@@ -373,6 +393,8 @@ class EdgeChainLedger:
             if header.version != PROTOCOL_VERSION or block["policy_hash"] != self.policy_hash:
                 errors.append(f"block {height}: unsupported protocol or policy")
             member_map = dict(authorities)
+            if self.members and (member_map!=self.members or block["quorum_threshold"]!=self.quorum_threshold):
+                errors.append(f"block {height}: pinned membership or quorum mismatch")
             valid_signatures = 0
             for signature_row in self.database.block_signatures(height):
                 public_key = member_map.get(signature_row["authority_id"])

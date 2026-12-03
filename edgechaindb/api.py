@@ -38,6 +38,9 @@ class EventInput(BaseModel):
     version: int = Field(strict=True)
 
 
+class EventBatchInput(BaseModel):
+    events: list[EventInput] = Field(min_length=1,max_length=32)
+
 class ExternalSignature(BaseModel):
     authority_id: str
     signature: str = Field(min_length=SIGNATURE_BYTES * 2, max_length=SIGNATURE_BYTES * 2)
@@ -85,6 +88,11 @@ def create_app(
     )
     if authority_count < 1:
         raise ValueError("authority_count must be at least one")
+    from .validator_node import load_members
+    pinned_members=load_members()
+    if pinned_members:
+        authority_count=len(pinned_members)
+        quorum_threshold=(2*authority_count)//3+1
     if quorum_threshold > authority_count:
         raise ValueError(
             f"quorum threshold {quorum_threshold} exceeds authority count {authority_count}"
@@ -97,9 +105,12 @@ def create_app(
     node_key = KeyPair.load_or_create(node_key_path)
     authority_keys: list[tuple[str, KeyPair]] = [(node_id, node_key)]
     ledger.register_authority(node_id, node_key.public_bytes)
+    if pinned_members:
+        for name, public in pinned_members.items():
+            ledger.register_authority(name,public)
     key_root = Path(authority_key_dir)
     key_root.mkdir(parents=True, exist_ok=True)
-    for index in range(2, authority_count + 1):
+    for index in ([] if pinned_members else range(2, authority_count + 1)):
         authority_id = f"{node_id}-authority-{index:02d}"
         authority_key = KeyPair.load_or_create(key_root / f"authority-{index:02d}.key")
         ledger.register_authority(authority_id, authority_key.public_bytes)
@@ -353,6 +364,20 @@ def create_app(
                 error=f"{type(exc).__name__}: {exc}",
             )
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/events/batch", status_code=202)
+    def submit_batch(value: EventBatchInput) -> dict[str, Any]:
+        # Each event retains its own signature and chain link. Partial commits are explicit.
+        results=[]
+        for item in value.events:
+            try:
+                results.append(ledger.accept_event(SignedEvent.from_wire(item.model_dump())))
+            except Exception:
+                return {"accepted_count":len(results),"results":results,"complete":False,"error":"event rejected"}
+        with app.state.seal_lock:
+            if database.pending_count() >= app.state.batch_size and database.proposed_block() is None:
+                propose_and_finalize(app.state.batch_size)
+        return {"accepted_count":len(results),"results":results,"complete":True}
 
     @app.post("/blocks/seal")
     def seal_block(max_events: int = 256) -> dict[str, Any]:
