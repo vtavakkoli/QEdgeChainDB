@@ -43,6 +43,15 @@ class ExternalSignature(BaseModel):
     signature: str = Field(min_length=SIGNATURE_BYTES * 2, max_length=SIGNATURE_BYTES * 2)
 
 
+class CertificateInput(BaseModel):
+    certificate_hex: str = Field(max_length=40000)
+    proof_hex: str = Field(min_length=SIGNATURE_BYTES*2,max_length=SIGNATURE_BYTES*2)
+
+class RevocationInput(BaseModel):
+    record_hex: str = Field(max_length=40000)
+    signature_hex: str = Field(min_length=SIGNATURE_BYTES*2,max_length=SIGNATURE_BYTES*2)
+
+
 def _iso_millis(value: int | None) -> str | None:
     if value is None:
         return None
@@ -273,6 +282,21 @@ def create_app(
             "last_sequence": row["last_sequence"],
             "last_event_hash": row["last_event_hash"].hex(),
         }
+
+    @app.post("/pki/certificates", status_code=201)
+    def apply_certificate(value: CertificateInput) -> dict[str, Any]:
+        try:
+            return database.apply_device_certificate(loads(bytes.fromhex(value.certificate_hex)),bytes.fromhex(value.proof_hex),int(time.time()*1000))
+        except Exception as exc:
+            raise HTTPException(status_code=400,detail="certificate rejected") from exc
+
+    @app.post("/pki/revocations")
+    def revoke_certificate(value: RevocationInput) -> dict[str, Any]:
+        try:
+            database.revoke_device_certificate(loads(bytes.fromhex(value.record_hex)),bytes.fromhex(value.signature_hex))
+            return {"revoked":True}
+        except Exception as exc:
+            raise HTTPException(status_code=400,detail="revocation rejected") from exc
 
     @app.post("/devices", status_code=201)
     def enroll_device(value: DeviceEnrollment) -> dict[str, Any]:

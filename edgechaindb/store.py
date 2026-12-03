@@ -5,7 +5,10 @@ import sqlite3
 from pathlib import Path
 from typing import Iterator
 
-from .advanced_security import storage_cipher_from_env
+from .advanced_security import storage_cipher_from_env, message
+from .canonical import dumps, loads
+from .crypto import PUBLIC_KEY_BYTES, key_id, verify_signature
+import os
 from .models import BlockHeader, SignedEvent, ZERO_HASH
 
 
@@ -94,6 +97,10 @@ class Database:
     def __init__(self, path: str | Path) -> None:
         self.path = str(path)
         self.cipher = storage_cipher_from_env()
+        root_path = os.getenv("QEDGECHAIN_PKI_ROOT_PUBLIC_FILE")
+        self.pki_root = Path(root_path).read_bytes() if root_path else None
+        if self.pki_root is not None and len(self.pki_root) != PUBLIC_KEY_BYTES:
+            raise ValueError("invalid pinned root public key")
         self.initialize()
 
     @contextmanager
@@ -133,6 +140,21 @@ class Database:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA synchronous = NORMAL")
             connection.executescript(SCHEMA)
+            connection.execute("CREATE TABLE IF NOT EXISTS device_certificates (device_id TEXT NOT NULL, generation INTEGER NOT NULL, start_sequence INTEGER NOT NULL, certificate BLOB NOT NULL, proof BLOB NOT NULL, revoked BLOB, PRIMARY KEY(device_id,generation))")
+            connection.execute("CREATE TABLE IF NOT EXISTS qedge_pki_guard (id INTEGER PRIMARY KEY CHECK(id=1), root BLOB NOT NULL)")
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                guard = connection.execute("SELECT root FROM qedge_pki_guard").fetchone()
+                if guard and guard[0] != self.pki_root:
+                    raise ValueError("PKI root missing or changed")
+                if not guard and self.pki_root is not None:
+                    if connection.execute("SELECT 1 FROM devices LIMIT 1").fetchone():
+                        raise ValueError("PKI mode requires fresh device enrollment")
+                    connection.execute("INSERT INTO qedge_pki_guard VALUES(1,?)",(self.pki_root,))
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
             connection.execute("CREATE TABLE IF NOT EXISTS qedge_storage_guard (id INTEGER PRIMARY KEY CHECK(id=1), probe BLOB NOT NULL)")
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -156,6 +178,71 @@ class Database:
         with self.connect() as connection:
             return list(connection.execute(sql, parameters).fetchall())
 
+    def apply_device_certificate(self, certificate, proof, now_ms):
+        if self.pki_root is None:
+            raise ValueError("PKI root is not configured")
+        b = certificate["body"]
+        subject, public, generation = b["subject"], b["public_key"], b["generation"]
+        if not isinstance(subject,str) or not 1<=len(subject)<=128 or len(public)!=PUBLIC_KEY_BYTES or type(generation) is not int or generation<1:
+            raise ValueError("invalid identity")
+        if not b["not_before"] <= now_ms//1000 < b["not_after"]:
+            raise ValueError("certificate expired or not yet valid")
+        if not verify_signature(self.pki_root,certificate["signature"],message("identity",b)) or not verify_signature(public,proof,message("possession",b)):
+            raise ValueError("invalid issuer or possession proof")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                current=db.execute("SELECT * FROM devices WHERE device_id=?",(subject,)).fetchone()
+                latest=db.execute("SELECT MAX(generation) FROM device_certificates WHERE device_id=?",(subject,)).fetchone()[0]
+                if generation != (latest+1 if latest is not None else 1):
+                    raise ValueError("certificate generation must advance exactly once")
+                start=int(current["last_sequence"])+1 if current else 1
+                if current:
+                    db.execute("UPDATE devices SET public_key=?,key_id=?,status='active' WHERE device_id=?",(public,key_id(public),subject))
+                else:
+                    db.execute("INSERT INTO devices VALUES(?,?,?,'active',0,?,?)",(subject,public,key_id(public),ZERO_HASH,now_ms))
+                db.execute("INSERT INTO device_certificates VALUES(?,?,?,?,?,NULL)",(subject,generation,start,dumps(certificate),proof))
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+        return {"device_id":subject,"generation":generation,"key_id":key_id(public),"last_sequence":start-1,"last_event_hash":current["last_event_hash"].hex() if current else ZERO_HASH.hex()}
+
+    def revoke_device_certificate(self, body, signature):
+        if not self.pki_root or not verify_signature(self.pki_root,signature,message("revocation",body)):
+            raise ValueError("invalid revocation")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                latest=db.execute("SELECT MAX(generation) FROM device_certificates WHERE device_id=?",(body["subject"],)).fetchone()[0]
+                if latest != body["generation"] or latest is None:
+                    raise ValueError("revocation must target current generation")
+                db.execute("UPDATE device_certificates SET revoked=? WHERE device_id=? AND generation=?",(dumps({"body":body,"signature":signature}),body["subject"],latest))
+                db.execute("UPDATE devices SET status='revoked' WHERE device_id=?",(body["subject"],))
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
+    def certificate_key(self, db, device_id, sequence, received_at_ms, active=False):
+        row=db.execute("SELECT * FROM device_certificates WHERE device_id=? AND start_sequence<=? ORDER BY generation DESC LIMIT 1",(device_id,sequence)).fetchone()
+        if not row:
+            raise ValueError("certificate missing")
+        cert=loads(row["certificate"]); b=cert["body"]
+        if b["subject"]!=device_id or b["generation"]!=row["generation"] or not b["not_before"]<=received_at_ms//1000<b["not_after"]:
+            raise ValueError("certificate invalid at reception")
+        if not verify_signature(self.pki_root,cert["signature"],message("identity",b)) or not verify_signature(b["public_key"],row["proof"],message("possession",b)):
+            raise ValueError("certificate integrity failure")
+        if active and row["revoked"] is not None:
+            raise ValueError("certificate revoked")
+        return b["public_key"]
+
+    def historical_device_key(self, event, fallback):
+        if self.pki_root is None:
+            return fallback
+        with self.connect() as db:
+            return self.certificate_key(db,event["device_id"],event["sequence"],event["received_at_ms"])
+
     def register_device(
         self,
         device_id: str,
@@ -169,6 +256,8 @@ class Database:
         container can safely restart. Reusing a device id with another key is a
         hard failure.
         """
+        if self.pki_root is not None:
+            raise ValueError("use root-signed certificate enrollment")
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -426,6 +515,10 @@ class Database:
                 if device["status"] != "active":
                     raise ValueError("device is not active")
 
+                if self.pki_root is not None:
+                    public=self.certificate_key(connection,event.device_id,event.sequence,received_at_ms,active=True)
+                    if public!=device["public_key"] or not verify_signature(public,event.signature,event.signing_bytes):
+                        raise ValueError("invalid current certificate or signature")
                 expected_sequence = int(device["last_sequence"]) + 1
                 if event.sequence != expected_sequence:
                     raise ValueError(

@@ -438,8 +438,12 @@ class EdgeChainLedger:
                     f"event {event['event_hash'].hex()}: invalid canonical data: {exc}"
                 )
 
+            try:
+                historical_key = self.database.historical_device_key(event, device["public_key"])
+            except ValueError:
+                historical_key = b""
             if not verify_signature(
-                device["public_key"],
+                historical_key,
                 event["signature"],
                 event["unsigned_cbor"],
             ):
