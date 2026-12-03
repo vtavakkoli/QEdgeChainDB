@@ -118,7 +118,7 @@ def run(profile,seed,out):
     crypto=[];ledger=[];rng=random.Random(seed)
     plan=[(rep,alg,size) for rep in range(reps) for alg in ("ed25519","ml-dsa-44","ml-dsa-65","ml-dsa-87") for size in sizes];rng.shuffle(plan)
     for rep,alg,size in plan:crypto.append(crypto_trial(seed,rep,alg,size,iters))
-    plan=[(rep,b,e,s) for rep in range(reps) for b in batches for e in (False,True) for s in sizes];rng.shuffle(plan)
+    plan=[(rep,b,e,s) for rep in range(reps) for b in batches for e in (False,True) for s in sizes if b*(2*s+100)<=60000];rng.shuffle(plan)
     for rep,b,e,s in plan:ledger.append(ledger_trial(seed,rep,b,e,total,s))
     write_csv(out/"crypto_raw.csv",crypto);write_csv(out/"ledger_raw.csv",ledger)
     write_csv(out/"crypto_summary.csv",summary(crypto,["algorithm","payload_bytes"],["sign_p50_ms","verify_p50_ms"],seed))
