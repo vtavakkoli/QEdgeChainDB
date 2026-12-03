@@ -1,0 +1,51 @@
+cff-version: 1.2.0
+message: "If you use EdgeChainDB in research, please cite the IEEE CloudCom 2026 paper below."
+title: "EdgeChainDB (upstream research baseline)"
+type: software
+authors:
+  - family-names: Mohsenzadegan
+    given-names: Kabeh
+    affiliation: University of Klagenfurt
+  - family-names: Tavakkoli
+    given-names: Vahid
+    affiliation: University of Klagenfurt
+  - family-names: Kyamakya
+    given-names: Kyandoghere
+    affiliation: University of Klagenfurt
+repository-code: "https://github.com/vtavakkoli/EdgeChainDB"
+url: "https://github.com/vtavakkoli/EdgeChainDB"
+license: MIT
+version: 0.8.3
+date-released: 2026-07-21
+keywords:
+  - IoT
+  - edge computing
+  - tamper-evident database
+  - Merkle tree
+  - quorum signatures
+  - SQLite
+preferred-citation:
+  type: conference-paper
+  authors:
+    - family-names: Mohsenzadegan
+      given-names: Kabeh
+      affiliation: University of Klagenfurt
+    - family-names: Tavakkoli
+      given-names: Vahid
+      affiliation: University of Klagenfurt
+    - family-names: Kyamakya
+      given-names: Kyandoghere
+      affiliation: University of Klagenfurt
+  title: "EdgeChainDB: A Continuity-Aware Quorum-Signed Edge Ledger for Resilient IoT Telemetry"
+  year: 2026
+  collection-title: "2026 IEEE 17th International Conference on Cloud Computing Technology and Science (CloudCom)"
+  publisher:
+    name: IEEE
+  conference:
+    name: "2026 IEEE 17th International Conference on Cloud Computing Technology and Science (CloudCom)"
+    city: Paris
+    country: FR
+  start: 516
+  end: 523
+  doi: "10.1109/CloudCom71355.2026.00074"
+  url: "https://doi.org/10.1109/CloudCom71355.2026.00074"
