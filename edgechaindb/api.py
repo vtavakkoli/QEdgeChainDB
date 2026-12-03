@@ -81,6 +81,8 @@ def create_app(
             f"quorum threshold {quorum_threshold} exceeds authority count {authority_count}"
         )
 
+    if os.getenv("QEDGECHAIN_LAB_MODE") != "1" and not os.getenv("QEDGECHAIN_STORAGE_KEY_FILE"):
+        raise RuntimeError("encrypted telemetry storage required outside lab mode")
     database = Database(database_path)
     ledger = EdgeChainLedger(database, quorum_threshold=quorum_threshold)
     node_key = KeyPair.load_or_create(node_key_path)
@@ -305,7 +307,6 @@ def create_app(
                 event_type=event.event_type,
                 duplicate=accepted.get("duplicate", False),
                 event_hash=accepted.get("event_hash"),
-                payload=event.payload,
             )
             if database.pending_count() >= app.state.batch_size:
                 with app.state.seal_lock:

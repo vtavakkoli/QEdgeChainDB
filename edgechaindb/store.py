@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 from typing import Iterator
 
+from .advanced_security import storage_cipher_from_env
 from .models import BlockHeader, SignedEvent, ZERO_HASH
 
 
@@ -92,6 +93,7 @@ CREATE TABLE IF NOT EXISTS block_signatures (
 class Database:
     def __init__(self, path: str | Path) -> None:
         self.path = str(path)
+        self.cipher = storage_cipher_from_env()
         self.initialize()
 
     @contextmanager
@@ -101,7 +103,7 @@ class Database:
             timeout=30.0,
             isolation_level=None,
         )
-        connection.row_factory = sqlite3.Row
+        connection.row_factory = self._row_factory if self.cipher else sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 30000")
         try:
@@ -109,12 +111,43 @@ class Database:
         finally:
             connection.close()
 
+    def _row_factory(self, cursor, values):
+        names = [c[0] for c in cursor.description]
+        if any(name in names for name in ("payload_cbor", "unsigned_cbor")):
+            values = list(values)
+            for field in ("payload_cbor", "unsigned_cbor"):
+                if field in names:
+                    pos = names.index(field)
+                    if values[pos] is not None:
+                        if "event_hash" not in names:
+                            raise ValueError("encrypted field read requires event_hash")
+                        values[pos] = self.cipher.open(values[pos], ["events", values[names.index("event_hash")], field])
+        return sqlite3.Row(cursor, tuple(values))
+
+    def _seal(self, value, event_hash, field):
+        return self.cipher.seal(value, ["events", event_hash, field]) if self.cipher else value
+
     def initialize(self) -> None:
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA synchronous = NORMAL")
             connection.executescript(SCHEMA)
+            connection.execute("CREATE TABLE IF NOT EXISTS qedge_storage_guard (id INTEGER PRIMARY KEY CHECK(id=1), probe BLOB NOT NULL)")
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                guard = connection.execute("SELECT probe FROM qedge_storage_guard WHERE id=1").fetchone()
+                if guard:
+                    if not self.cipher or self.cipher.open(guard[0], ["storage-guard"]) != b"QEdgeChainDB":
+                        raise ValueError("storage encryption key required or incorrect")
+                elif self.cipher:
+                    if connection.execute("SELECT 1 FROM events LIMIT 1").fetchone():
+                        raise ValueError("use fresh encrypted storage; plaintext migration is not automatic")
+                    connection.execute("INSERT INTO qedge_storage_guard VALUES(1,?)", (self.cipher.seal(b"QEdgeChainDB", ["storage-guard"]),))
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
             block_columns = {row[1] for row in connection.execute("PRAGMA table_info(blocks)")}
             if "finalized_at_ms" not in block_columns:
                 connection.execute("ALTER TABLE blocks ADD COLUMN finalized_at_ms INTEGER")
@@ -260,6 +293,7 @@ class Database:
                         d.status,
                         d.last_sequence,
                         e.event_type,
+                        e.event_hash,
                         e.payload_cbor,
                         e.device_time_ms,
                         e.received_at_ms,
@@ -368,7 +402,7 @@ class Database:
             try:
                 existing = connection.execute(
                     """
-                    SELECT unsigned_cbor, signature
+                    SELECT event_hash, unsigned_cbor, signature
                     FROM events
                     WHERE event_hash = ?
                     """,
@@ -415,10 +449,10 @@ class Database:
                         event.sequence,
                         event.device_time_ms,
                         event.event_type,
-                        payload_cbor,
+                        self._seal(payload_cbor, event.event_hash, "payload_cbor"),
                         event.previous_event_hash,
                         event.signature,
-                        event.signing_bytes,
+                        self._seal(event.signing_bytes, event.event_hash, "unsigned_cbor"),
                         received_at_ms,
                     ),
                 )

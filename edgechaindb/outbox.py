@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 from typing import Any
+from .advanced_security import storage_cipher_from_env
 
 
 class OutboxCorruptionError(RuntimeError):
@@ -32,6 +33,7 @@ class DurableOutbox:
         if max_items is not None and max_items < 1:
             raise ValueError("max_items must be positive when configured")
         self.path = Path(path)
+        self.cipher = storage_cipher_from_env(variable="QEDGECHAIN_OUTBOX_KEY_FILE")
         self.max_items = max_items
         self._items: list[dict[str, Any]] = []
         self._load()
@@ -40,7 +42,10 @@ class DurableOutbox:
         if not self.path.exists():
             return
         try:
-            value = json.loads(self.path.read_text(encoding="utf-8"))
+            raw = self.path.read_bytes()
+            if self.cipher:
+                raw = self.cipher.open(raw, ["outbox", str(self.path.resolve())])
+            value = json.loads(raw)
         except Exception as exc:
             raise OutboxCorruptionError(f"cannot read {self.path}: {exc}") from exc
         if not isinstance(value, list):
@@ -64,7 +69,18 @@ class DurableOutbox:
     def _persist(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-        temporary.write_text(json.dumps(self._items, indent=2), encoding="utf-8")
+        raw = json.dumps(self._items, indent=2).encode("utf-8")
+        if self.cipher:
+            raw = self.cipher.seal(raw, ["outbox", str(self.path.resolve())])
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
         os.replace(temporary, self.path)
 
     def __len__(self) -> int:

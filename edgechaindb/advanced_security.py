@@ -33,6 +33,16 @@ class StorageCipher:
             raise ValueError("invalid encrypted envelope")
         return self.aead.decrypt(value[3:15], value[15:], message("storage", context))
 
+def storage_cipher_from_env(*, required=False, variable="QEDGECHAIN_STORAGE_KEY_FILE"):
+    path = os.getenv(variable)
+    if not path:
+        if required:
+            raise RuntimeError(f"{variable} must name a protected 32-byte random key file")
+        return None
+    with open(path, "rb") as f:
+        key = f.read(33)
+    return StorageCipher(key)
+
 def issue_identity(root, subject, public_key, generation, not_before, not_after):
     if not subject or len(public_key) != PUBLIC_KEY_BYTES or generation < 1 or not_before >= not_after:
         raise ValueError("invalid identity")

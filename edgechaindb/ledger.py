@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
+import os
+from pathlib import Path
+from .advanced_security import verify_checkpoint
 import time
 from typing import Any
 
@@ -485,6 +488,21 @@ class EdgeChainLedger:
                     f"event {assigned['event_hash'].hex()}: block mapping mismatch"
                 )
 
+        witness_file = os.getenv("QEDGECHAIN_WITNESS_PUBLIC_FILE")
+        anchor_file = os.getenv("QEDGECHAIN_CHECKPOINT_FILE")
+        if witness_file or anchor_file:
+            try:
+                if not witness_file or not anchor_file or not os.getenv("QEDGECHAIN_LEDGER_ID"):
+                    raise ValueError("witness, checkpoint and ledger identity required together")
+                witness = Path(witness_file).read_bytes()
+                anchor = loads(Path(anchor_file).read_bytes())
+                def finalized_hash(height):
+                    block = self.database.block(height)
+                    return block["block_hash"] if block and block["status"] == "finalized" else None
+                if not verify_checkpoint(anchor, witness, os.environ["QEDGECHAIN_LEDGER_ID"], finalized_hash):
+                    errors.append("external checkpoint mismatch")
+            except Exception:
+                errors.append("external checkpoint unavailable or invalid")
         return {
             "valid": not errors,
             "errors": errors,
