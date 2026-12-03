@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from .crypto import KeyPair, key_id
+from .hardware_signer import configured_signer
 from .device import DeviceClient
 from .observability import get_logger
 from .outbox import DurableOutbox
@@ -131,11 +132,12 @@ def _sync_and_flush(
     """Enroll, reconcile the durable outbox, and deliver pending events."""
 
     wait_for_gateway(client, retries, 0.2, logger=logger)
-    enrollment = client.post(
-        "/devices",
-        json={"device_id": device_id, "public_key": key.public_bytes.hex()},
-    )
-    enrollment.raise_for_status()
+    created=False
+    if os.getenv("QEDGECHAIN_LAB_MODE")=="1":
+        enrollment = client.post("/devices",json={"device_id":device_id,"public_key":key.public_bytes.hex()})
+        enrollment.raise_for_status()
+        created=enrollment.json().get("created",False)
+    # Authenticated devices must be provisioned by a PKI administrator before connecting.
     checkpoint_response = client.get(f"/devices/{device_id}/checkpoint")
     checkpoint_response.raise_for_status()
     checkpoint = checkpoint_response.json()
@@ -160,6 +162,31 @@ def _sync_and_flush(
         client_state.restore(server_sequence, bytes.fromhex(server_hash))
 
     delivered = 0
+    # Adaptive transport batches preserve individual event signatures.
+    while os.getenv("QEDGECHAIN_LAB_MODE")!="1" and len(outbox)>1:
+        batch=[]
+        size=0
+        for wire in outbox.items()[:32]:
+            item_size=len(json.dumps(wire,ensure_ascii=True).encode())
+            if size+item_size>200000:
+                break
+            batch.append(wire)
+            size+=item_size
+        if len(batch)<2:
+            break
+        response=client.post("/events/batch",json={"events":batch})
+        response.raise_for_status()
+        result=response.json()
+        count=int(result["accepted_count"])
+        if not 0<=count<=len(batch) or len(result["results"])!=count:
+            raise DeviceStateError("invalid batch acknowledgment")
+        for wire,ack in zip(batch[:count],result["results"]):
+            if not ack.get("accepted") or ack.get("event_hash")!=wire["event_hash"]:
+                raise DeviceStateError("batch acknowledgment mismatch")
+            outbox.acknowledge(int(wire["sequence"]))
+            delivered+=1
+        if not result.get("complete") or count!=len(batch):
+            raise DeviceStateError("partial batch retained for recovery")
     for wire in outbox.items():
         result = submit_with_retry(client, wire, retries, 0.2, logger=logger)
         if not result.get("accepted"):
@@ -174,7 +201,7 @@ def _sync_and_flush(
         )
     logger.info(
         "device_gateway_synchronized",
-        created=enrollment.json().get("created"),
+        created=created,
         gateway_sequence=server_sequence,
         local_sequence=local_sequence,
         buffered_events_delivered=delivered,
@@ -217,7 +244,7 @@ def run_device(
     state_dir.mkdir(parents=True, exist_ok=True)
     key_path = state_dir / "device.key"
     key_existed = key_path.exists()
-    key = KeyPair.load_or_create(key_path)
+    key = configured_signer(key_path)
     state_path = state_dir / "state.json"
     outbox = DurableOutbox(
         state_dir / "outbox.json", max_items=max_buffered_events
@@ -255,7 +282,13 @@ def run_device(
         bytes.fromhex(str(local_state.get("previous_event_hash", "00" * 48))),
     )
     try:
-        with httpx.Client(base_url=gateway_url, timeout=request_timeout) as client:
+        token_path=os.getenv("QEDGECHAIN_DEVICE_TOKEN_FILE")
+        headers={}
+        if os.getenv("QEDGECHAIN_LAB_MODE")!="1":
+            if not token_path or not gateway_url.startswith("https://") or not os.getenv("QEDGECHAIN_OUTBOX_KEY_FILE"):
+                raise DeviceStateError("secure device requires HTTPS, scoped token and encrypted outbox")
+            headers["Authorization"]="Bearer "+Path(token_path).read_text().strip()
+        with httpx.Client(base_url=gateway_url, timeout=request_timeout, headers=headers) as client:
             try:
                 delivered += _sync_and_flush(
                     client=client,
@@ -338,7 +371,6 @@ def run_device(
                 logger.info(
                     "sensor_sample_buffered",
                     sequence=event.sequence,
-                    payload=payload,
                     buffered_events=len(outbox),
                     state_path=str(state_path),
                 )

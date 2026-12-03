@@ -44,6 +44,10 @@ jobs:
       - name: Run test suite
         run: python -m pytest
 
+      - name: Adversarial security smoke benchmark
+        if: matrix.python-version == '3.12'
+        run: python -m edgechaindb.benchmarks.adversarial_security --trials 25
+
       - name: Run validation smoke profile
         env:
           QEDGECHAIN_LAB_MODE: '1'

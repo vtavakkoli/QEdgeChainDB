@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from .canonical import loads
 from .cluster_control import ALLOWED_ACTIONS, DockerClusterController
+from .hardware_signer import configured_signer
 from .crypto import KeyPair, PUBLIC_KEY_BYTES, SIGNATURE_BYTES, HASH_BYTES, PROTOCOL_VERSION
 from .security_gate import install_security_gate
 from .dashboard import render_dashboard
@@ -38,9 +39,21 @@ class EventInput(BaseModel):
     version: int = Field(strict=True)
 
 
+class EventBatchInput(BaseModel):
+    events: list[EventInput] = Field(min_length=1,max_length=32)
+
 class ExternalSignature(BaseModel):
     authority_id: str
     signature: str = Field(min_length=SIGNATURE_BYTES * 2, max_length=SIGNATURE_BYTES * 2)
+
+
+class CertificateInput(BaseModel):
+    certificate_hex: str = Field(max_length=40000)
+    proof_hex: str = Field(min_length=SIGNATURE_BYTES*2,max_length=SIGNATURE_BYTES*2)
+
+class RevocationInput(BaseModel):
+    record_hex: str = Field(max_length=40000)
+    signature_hex: str = Field(min_length=SIGNATURE_BYTES*2,max_length=SIGNATURE_BYTES*2)
 
 
 def _iso_millis(value: int | None) -> str | None:
@@ -76,19 +89,31 @@ def create_app(
     )
     if authority_count < 1:
         raise ValueError("authority_count must be at least one")
+    from .validator_node import load_members
+    pinned_members=load_members()
+    if pinned_members:
+        authority_count=len(pinned_members)
+        quorum_threshold=(2*authority_count)//3+1
     if quorum_threshold > authority_count:
         raise ValueError(
             f"quorum threshold {quorum_threshold} exceeds authority count {authority_count}"
         )
 
+    if os.getenv("QEDGECHAIN_LAB_MODE") != "1" and not os.getenv("QEDGECHAIN_STORAGE_KEY_FILE"):
+        raise RuntimeError("encrypted telemetry storage required outside lab mode")
+    if os.getenv("QEDGECHAIN_LAB_MODE")!="1" and (not pinned_members or not os.getenv("QEDGECHAIN_PKI_ROOT_PUBLIC_FILE") or not os.getenv("QEDGECHAIN_VALIDATOR_STATE")):
+        raise RuntimeError("non-lab gateway requires pinned validators, root PKI and durable vote state")
     database = Database(database_path)
     ledger = EdgeChainLedger(database, quorum_threshold=quorum_threshold)
-    node_key = KeyPair.load_or_create(node_key_path)
+    node_key = configured_signer(node_key_path)
     authority_keys: list[tuple[str, KeyPair]] = [(node_id, node_key)]
     ledger.register_authority(node_id, node_key.public_bytes)
+    if pinned_members:
+        for name, public in pinned_members.items():
+            ledger.register_authority(name,public)
     key_root = Path(authority_key_dir)
     key_root.mkdir(parents=True, exist_ok=True)
-    for index in range(2, authority_count + 1):
+    for index in ([] if pinned_members else range(2, authority_count + 1)):
         authority_id = f"{node_id}-authority-{index:02d}"
         authority_key = KeyPair.load_or_create(key_root / f"authority-{index:02d}.key")
         ledger.register_authority(authority_id, authority_key.public_bytes)
@@ -272,6 +297,21 @@ def create_app(
             "last_event_hash": row["last_event_hash"].hex(),
         }
 
+    @app.post("/pki/certificates", status_code=201)
+    def apply_certificate(value: CertificateInput) -> dict[str, Any]:
+        try:
+            return database.apply_device_certificate(loads(bytes.fromhex(value.certificate_hex)),bytes.fromhex(value.proof_hex),int(time.time()*1000))
+        except Exception as exc:
+            raise HTTPException(status_code=400,detail="certificate rejected") from exc
+
+    @app.post("/pki/revocations")
+    def revoke_certificate(value: RevocationInput) -> dict[str, Any]:
+        try:
+            database.revoke_device_certificate(loads(bytes.fromhex(value.record_hex)),bytes.fromhex(value.signature_hex))
+            return {"revoked":True}
+        except Exception as exc:
+            raise HTTPException(status_code=400,detail="revocation rejected") from exc
+
     @app.post("/devices", status_code=201)
     def enroll_device(value: DeviceEnrollment) -> dict[str, Any]:
         try:
@@ -294,7 +334,10 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/events", status_code=202)
-    def submit_event(value: EventInput) -> dict[str, Any]:
+    def submit_event(value: EventInput, request: Request) -> dict[str, Any]:
+        principal=getattr(request.state,"device_principal",None)
+        if principal is not None and principal!=value.device_id:
+            raise HTTPException(status_code=403,detail="device identity mismatch")
         try:
             event = SignedEvent.from_wire(value.model_dump())
             accepted = ledger.accept_event(event)
@@ -305,7 +348,6 @@ def create_app(
                 event_type=event.event_type,
                 duplicate=accepted.get("duplicate", False),
                 event_hash=accepted.get("event_hash"),
-                payload=event.payload,
             )
             if database.pending_count() >= app.state.batch_size:
                 with app.state.seal_lock:
@@ -329,6 +371,23 @@ def create_app(
             )
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/events/batch", status_code=202)
+    def submit_batch(value: EventBatchInput, request: Request) -> dict[str, Any]:
+        principal=getattr(request.state,"device_principal",None)
+        if principal is not None and any(item.device_id!=principal for item in value.events):
+            raise HTTPException(status_code=403,detail="device identity mismatch")
+        # Each event retains its own signature and chain link. Partial commits are explicit.
+        results=[]
+        for item in value.events:
+            try:
+                results.append(ledger.accept_event(SignedEvent.from_wire(item.model_dump())))
+            except Exception:
+                return {"accepted_count":len(results),"results":results,"complete":False,"error":"event rejected"}
+        with app.state.seal_lock:
+            if database.pending_count() >= app.state.batch_size and database.proposed_block() is None:
+                propose_and_finalize(app.state.batch_size)
+        return {"accepted_count":len(results),"results":results,"complete":True}
+
     @app.post("/blocks/seal")
     def seal_block(max_events: int = 256) -> dict[str, Any]:
         try:
@@ -343,7 +402,10 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/blocks/{height}/signatures")
-    def add_signature(height: int, value: ExternalSignature) -> dict[str, str]:
+    def add_signature(height: int, value: ExternalSignature, request: Request) -> dict[str, str]:
+        principal=getattr(request.state,"validator_principal",None)
+        if principal is not None and principal!=value.authority_id:
+            raise HTTPException(status_code=403,detail="validator identity mismatch")
         try:
             signature = bytes.fromhex(value.signature)
             status = ledger.add_external_signature(

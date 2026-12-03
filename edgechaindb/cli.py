@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+from .validator_node import load_members
 
 import uvicorn
 
@@ -13,7 +15,8 @@ def verify_main() -> None:
     parser = argparse.ArgumentParser(description="Verify an EdgeChainDB database")
     parser.add_argument("database")
     args = parser.parse_args()
-    result = EdgeChainLedger(Database(args.database)).verify_all()
+    members=load_members()
+    result = EdgeChainLedger(Database(args.database),quorum_threshold=2*len(members)//3+1 if members else 1).verify_all()
     print(json.dumps(result, indent=2))
     raise SystemExit(0 if result["valid"] else 1)
 
@@ -31,6 +34,8 @@ def api_main() -> None:
 
     from .api import create_app
 
+    if os.getenv("QEDGECHAIN_LAB_MODE")!="1" and args.host not in ("127.0.0.1","::1","localhost"):
+        parser.error("non-lab gateway must bind to loopback behind trusted TLS proxy")
     app = create_app(
         database_path=args.database,
         node_key_path=args.node_key,

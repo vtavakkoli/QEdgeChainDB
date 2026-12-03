@@ -1,6 +1,8 @@
 """Initial API boundary. Use an authenticated TLS reverse proxy in production."""
 from __future__ import annotations
 import hmac
+import json
+import re
 import os
 from pathlib import Path
 from starlette.responses import JSONResponse
@@ -19,8 +21,9 @@ def _secret(name: str) -> bytes:
 
 
 class SecurityGate:
-    def __init__(self, app, *, lab: bool, admin: bytes = b"", reader: bytes = b""):
+    def __init__(self, app, *, lab: bool, admin: bytes = b"", reader: bytes = b"", devices=None, validators=None):
         self.app, self.lab, self.admin, self.reader = app, lab, admin, reader
+        self.devices, self.validators = devices or {}, validators or {}
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -40,10 +43,23 @@ class SecurityGate:
                 token = tokens[0][7:] if len(tokens) == 1 and tokens[0].startswith(b"Bearer ") else b""
                 admin_ok = hmac.compare_digest(token, self.admin)
                 read_ok = hmac.compare_digest(token, self.reader)
-                if not (admin_ok or read_ok):
-                    return await reject(401, "authentication required")
-                if method not in ("GET", "HEAD") and not admin_ok:
-                    return await reject(403, "administrator permission required")
+                device = next((name for name,secret in self.devices.items() if hmac.compare_digest(token,secret)),None)
+                validator = next((name for name,secret in self.validators.items() if hmac.compare_digest(token,secret)),None)
+                if admin_ok:
+                    pass
+                elif device is not None:
+                    if not ((method=="POST" and path in ("/events","/events/batch")) or (method=="GET" and path==f"/devices/{device}/checkpoint")):
+                        return await reject(403,"device scope violation")
+                    scope.setdefault("state",{})["device_principal"]=device
+                elif validator is not None:
+                    if method!="POST" or not re.fullmatch(r"/blocks/[0-9]+/signatures",path):
+                        return await reject(403,"validator scope violation")
+                    scope.setdefault("state",{})["validator_principal"]=validator
+                elif read_ok:
+                    if method not in ("GET","HEAD"):
+                        return await reject(403,"administrator permission required")
+                else:
+                    return await reject(401,"authentication required")
         lengths = [v for k, v in headers if k.lower() == b"content-length"]
         if lengths:
             if len(lengths) != 1 or not lengths[0].isdigit():
@@ -72,6 +88,21 @@ class SecurityGate:
         return await self.app(scope, receive, send)
 
 
+def _token_map(variable):
+    path=os.getenv(variable)
+    if not path:
+        return {}
+    raw=json.loads(Path(path).read_text())
+    result={}
+    for name,value in raw.items():
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}",name) or not isinstance(value,str):
+            raise ValueError("invalid scoped identity")
+        token=value.encode("ascii")
+        if len(token)<32 or any(c<33 or c>126 for c in token):
+            raise ValueError("invalid scoped token")
+        result[name]=token
+    return result
+
 def install_security_gate(app):
     lab = os.getenv("QEDGECHAIN_LAB_MODE") == "1"
     if lab:
@@ -81,4 +112,9 @@ def install_security_gate(app):
         reader = _secret("QEDGECHAIN_READ_TOKEN_FILE")
         if hmac.compare_digest(admin, reader):
             raise ValueError("administrator and read-only tokens must differ")
-        app.add_middleware(SecurityGate, lab=False, admin=admin, reader=reader)
+        devices=_token_map("QEDGECHAIN_DEVICE_TOKENS_FILE")
+        validators=_token_map("QEDGECHAIN_VALIDATOR_TOKENS_FILE")
+        secrets=[admin,reader,*devices.values(),*validators.values()]
+        if len(set(secrets))!=len(secrets):
+            raise ValueError("scoped tokens must be distinct")
+        app.add_middleware(SecurityGate, lab=False, admin=admin, reader=reader,devices=devices,validators=validators)
