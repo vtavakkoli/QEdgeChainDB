@@ -24,6 +24,13 @@ class DeviceClient:
         self.sequence = sequence
         self.previous_event_hash = previous_event_hash
 
+    def create_signed_batch(self, records, *, device_time_ms=None):
+        """One ML-DSA signature for a bounded ordered list; one chain sequence per batch."""
+        from .signed_batch import validate_records
+        payload={"records": records}
+        validate_records(payload)
+        return self.create_event("qedge:signed-batch:v1",payload,device_time_ms=device_time_ms)
+
     def create_event(
         self,
         event_type: str,

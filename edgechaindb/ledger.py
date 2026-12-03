@@ -116,6 +116,9 @@ class EdgeChainLedger:
         ):
             raise ValueError("invalid device signature")
 
+        if event.event_type == "qedge:signed-batch:v1":
+            from .signed_batch import validate_records
+            validate_records(event.payload)
         payload_cbor = dumps(event.payload)
         inserted = self.database.insert_verified_event(
             event, payload_cbor, self._now_ms()

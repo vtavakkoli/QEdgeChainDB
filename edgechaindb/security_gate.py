@@ -48,7 +48,7 @@ class SecurityGate:
                 if admin_ok:
                     pass
                 elif device is not None:
-                    if not ((method=="POST" and path in ("/events","/events/batch")) or (method=="GET" and path==f"/devices/{device}/checkpoint")):
+                    if not ((method=="POST" and path in ("/events","/events/batch","/events/signed-batch")) or (method=="GET" and path==f"/devices/{device}/checkpoint")):
                         return await reject(403,"device scope violation")
                     scope.setdefault("state",{})["device_principal"]=device
                 elif validator is not None:
