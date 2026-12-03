@@ -14,6 +14,12 @@
 
 > Research prototype v0.1.0. Integration tests and security review are required. Post-quantum signatures do not make an entire system quantum-secure. The Docker Compose stack is for an isolated, trusted research lab only.
 
+## Reproducible research evaluation
+
+[Research protocol](docs/RESEARCH_PROTOCOL.md) · [Research validation workflow](https://github.com/vtavakkoli/QEdgeChainDB/actions/workflows/research.yml)
+
+The research suite compares Ed25519 and ML-DSA parameter sets, runs the pinned upstream ledger baseline, isolates encryption/batching costs, measures virtual deadline-aware batching, and evaluates reference BFT and recovery fault scenarios. Smoke CI artifacts are preliminary; full evaluation requires executing the full profile on target hardware.
+
 ## Security assurance extensions (experimental)
 
 See [security assurance guide](docs/SECURITY_ASSURANCE.md) for the PBFT-style reference view-change engine, single-signature record batching, independently anchored PKI lifecycle journal, encrypted-volume deployment gate, and hardware/TLS validation tools. These do not establish production readiness or an independent audit.
@@ -52,7 +58,7 @@ flowchart TD
 | Quorum | Distinct authority keys; co-located signers remain a research limitation |
 | Transport, storage and independent consensus | Hybrid TLS proxy template, encrypted fields, independent fixed-membership voting; full BFT liveness and volume encryption pending |
 
-The default non-lab API requires secret files. Its current bearer-token policy does not provide per-device authorization, and bearer credentials must never be transmitted over unencrypted networks. See [security details](docs/QEDGECHAIN_SECURITY.md).
+The default non-lab API requires secret files. Scoped device and validator tokens are supported; bearer credentials must never be transmitted over unencrypted networks. See [security details](docs/QEDGECHAIN_SECURITY.md).
 
 ## Quick start (local research)
 

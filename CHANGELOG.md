@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — research evaluation
+
+- Matched upstream baseline, PQ primitive comparison and encrypted ledger factorial ablation.
+- Virtual deadline-aware batching, BFT reference fault schedules, lifecycle/rollback/backup attack evaluation.
+- Raw research artifacts and protocol with claim boundaries; full target-hardware results and independent audit remain outstanding.
+
+
 ## 0.1.0 (experimental)
 
 - Post-quantum protocol v2: ML-DSA-65, SHA-384, protected key files and authenticated API boundary.
