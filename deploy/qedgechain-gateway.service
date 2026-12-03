@@ -1,0 +1,29 @@
+# Example for a dedicated Linux host; provision paths and credentials first.
+[Unit]
+Description=QEdgeChainDB gateway on encrypted storage
+After=network.target
+RequiresMountsFor=/srv/qedgechain
+ConditionPathIsMountPoint=/srv/qedgechain
+
+[Service]
+Type=simple
+User=qedgechain
+Group=qedgechain
+EnvironmentFile=/etc/qedgechain/gateway.env
+Environment=QEDGECHAIN_REQUIRE_ENCRYPTED_VOLUME=1
+WorkingDirectory=/srv/qedgechain
+UMask=0077
+# Run only this read-only cryptsetup/findmnt preflight as root. No formatting.
+ExecStartPre=+/opt/qedgechain/venv/bin/python -m edgechaindb.deployment_checks volume /srv/qedgechain
+ExecStart=/opt/qedgechain/venv/bin/edgechain-api --database /srv/qedgechain/ledger.db --node-key /srv/qedgechain/gateway.key --node-id gateway --host 127.0.0.1 --port 8000
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/qedgechain
+StandardOutput=null
+StandardError=journal
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

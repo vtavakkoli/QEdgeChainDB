@@ -371,6 +371,12 @@ def create_app(
             )
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/events/signed-batch",status_code=202)
+    def submit_signed_batch(value: EventInput, request: Request) -> dict[str, Any]:
+        if value.event_type!="qedge:signed-batch:v1":
+            raise HTTPException(status_code=400,detail="signed batch event type required")
+        return submit_event(value,request)
+
     @app.post("/events/batch", status_code=202)
     def submit_batch(value: EventBatchInput, request: Request) -> dict[str, Any]:
         principal=getattr(request.state,"device_principal",None)

@@ -116,6 +116,9 @@ class EdgeChainLedger:
         ):
             raise ValueError("invalid device signature")
 
+        if event.event_type == "qedge:signed-batch:v1":
+            from .signed_batch import validate_records
+            validate_records(event.payload)
         payload_cbor = dumps(event.payload)
         inserted = self.database.insert_verified_event(
             event, payload_cbor, self._now_ms()
@@ -514,6 +517,15 @@ class EdgeChainLedger:
                     f"event {assigned['event_hash'].hex()}: block mapping mismatch"
                 )
 
+        if self.database.pki_root:
+            from .lifecycle import verify_lifecycle, verify_external_anchor
+            try:
+                with self.database.connect() as db:
+                    db.execute("BEGIN")
+                    heads=verify_lifecycle(db,self.database.pki_root)
+                    verify_external_anchor(heads)
+            except Exception:
+                errors.append("PKI lifecycle history or external anchor invalid")
         witness_file = os.getenv("QEDGECHAIN_WITNESS_PUBLIC_FILE")
         anchor_file = os.getenv("QEDGECHAIN_CHECKPOINT_FILE")
         if witness_file or anchor_file:
