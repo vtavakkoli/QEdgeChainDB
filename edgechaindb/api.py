@@ -331,7 +331,10 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/events", status_code=202)
-    def submit_event(value: EventInput) -> dict[str, Any]:
+    def submit_event(value: EventInput, request: Request) -> dict[str, Any]:
+        principal=getattr(request.state,"device_principal",None)
+        if principal is not None and principal!=value.device_id:
+            raise HTTPException(status_code=403,detail="device identity mismatch")
         try:
             event = SignedEvent.from_wire(value.model_dump())
             accepted = ledger.accept_event(event)
@@ -366,7 +369,10 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/events/batch", status_code=202)
-    def submit_batch(value: EventBatchInput) -> dict[str, Any]:
+    def submit_batch(value: EventBatchInput, request: Request) -> dict[str, Any]:
+        principal=getattr(request.state,"device_principal",None)
+        if principal is not None and any(item.device_id!=principal for item in value.events):
+            raise HTTPException(status_code=403,detail="device identity mismatch")
         # Each event retains its own signature and chain link. Partial commits are explicit.
         results=[]
         for item in value.events:
@@ -393,7 +399,10 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/blocks/{height}/signatures")
-    def add_signature(height: int, value: ExternalSignature) -> dict[str, str]:
+    def add_signature(height: int, value: ExternalSignature, request: Request) -> dict[str, str]:
+        principal=getattr(request.state,"validator_principal",None)
+        if principal is not None and principal!=value.authority_id:
+            raise HTTPException(status_code=403,detail="validator identity mismatch")
         try:
             signature = bytes.fromhex(value.signature)
             status = ledger.add_external_signature(

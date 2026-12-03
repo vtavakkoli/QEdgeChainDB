@@ -131,11 +131,12 @@ def _sync_and_flush(
     """Enroll, reconcile the durable outbox, and deliver pending events."""
 
     wait_for_gateway(client, retries, 0.2, logger=logger)
-    enrollment = client.post(
-        "/devices",
-        json={"device_id": device_id, "public_key": key.public_bytes.hex()},
-    )
-    enrollment.raise_for_status()
+    created=False
+    if os.getenv("QEDGECHAIN_LAB_MODE")=="1":
+        enrollment = client.post("/devices",json={"device_id":device_id,"public_key":key.public_bytes.hex()})
+        enrollment.raise_for_status()
+        created=enrollment.json().get("created",False)
+    # Authenticated devices must be provisioned by a PKI administrator before connecting.
     checkpoint_response = client.get(f"/devices/{device_id}/checkpoint")
     checkpoint_response.raise_for_status()
     checkpoint = checkpoint_response.json()
@@ -174,7 +175,7 @@ def _sync_and_flush(
         )
     logger.info(
         "device_gateway_synchronized",
-        created=enrollment.json().get("created"),
+        created=created,
         gateway_sequence=server_sequence,
         local_sequence=local_sequence,
         buffered_events_delivered=delivered,
@@ -255,7 +256,13 @@ def run_device(
         bytes.fromhex(str(local_state.get("previous_event_hash", "00" * 48))),
     )
     try:
-        with httpx.Client(base_url=gateway_url, timeout=request_timeout) as client:
+        token_path=os.getenv("QEDGECHAIN_DEVICE_TOKEN_FILE")
+        headers={}
+        if os.getenv("QEDGECHAIN_LAB_MODE")!="1":
+            if not token_path or not gateway_url.startswith("https://") or not os.getenv("QEDGECHAIN_OUTBOX_KEY_FILE"):
+                raise DeviceStateError("secure device requires HTTPS, scoped token and encrypted outbox")
+            headers["Authorization"]="Bearer "+Path(token_path).read_text().strip()
+        with httpx.Client(base_url=gateway_url, timeout=request_timeout, headers=headers) as client:
             try:
                 delivered += _sync_and_flush(
                     client=client,

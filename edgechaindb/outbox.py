@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 from .advanced_security import storage_cipher_from_env
@@ -68,11 +69,12 @@ class DurableOutbox:
 
     def _persist(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
+
         raw = json.dumps(self._items, indent=2).encode("utf-8")
         if self.cipher:
             raw = self.cipher.seal(raw, ["outbox", str(self.path.resolve())])
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd, tempname = tempfile.mkstemp(prefix=self.path.name+".",suffix=".tmp",dir=self.path.parent)
+        temporary=Path(tempname)
         try:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(raw)
