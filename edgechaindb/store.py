@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .advanced_security import storage_cipher_from_env, message
+from .lifecycle import append_record
 from .canonical import dumps, loads
 from .crypto import PUBLIC_KEY_BYTES, key_id, verify_signature
 import os
@@ -141,6 +142,9 @@ class Database:
             connection.execute("PRAGMA synchronous = NORMAL")
             connection.executescript(SCHEMA)
             connection.execute("CREATE TABLE IF NOT EXISTS device_certificates (device_id TEXT NOT NULL, generation INTEGER NOT NULL, start_sequence INTEGER NOT NULL, certificate BLOB NOT NULL, proof BLOB NOT NULL, revoked BLOB, PRIMARY KEY(device_id,generation))")
+            connection.execute("CREATE TABLE IF NOT EXISTS lifecycle_log (position INTEGER PRIMARY KEY, record BLOB NOT NULL, digest BLOB NOT NULL)")
+            if connection.execute("SELECT 1 FROM device_certificates LIMIT 1").fetchone() and not connection.execute("SELECT 1 FROM lifecycle_log LIMIT 1").fetchone():
+                raise ValueError("existing PKI history requires independently verified migration; use fresh PKI storage")
             connection.execute("CREATE TABLE IF NOT EXISTS qedge_pki_guard (id INTEGER PRIMARY KEY CHECK(id=1), root BLOB NOT NULL)")
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -202,6 +206,7 @@ class Database:
                 else:
                     db.execute("INSERT INTO devices VALUES(?,?,?,'active',0,?,?)",(subject,public,key_id(public),ZERO_HASH,now_ms))
                 db.execute("INSERT INTO device_certificates VALUES(?,?,?,?,?,NULL)",(subject,generation,start,dumps(certificate),proof))
+                append_record(db,{"kind":"certificate","certificate":certificate,"proof":proof,"start_sequence":start})
                 db.execute("COMMIT")
             except Exception:
                 db.execute("ROLLBACK")
@@ -217,7 +222,11 @@ class Database:
                 latest=db.execute("SELECT MAX(generation) FROM device_certificates WHERE device_id=?",(body["subject"],)).fetchone()[0]
                 if latest != body["generation"] or latest is None:
                     raise ValueError("revocation must target current generation")
+                existing=db.execute("SELECT revoked FROM device_certificates WHERE device_id=? AND generation=?",(body["subject"],latest)).fetchone()
+                if existing[0] is not None:
+                    raise ValueError("already revoked")
                 db.execute("UPDATE device_certificates SET revoked=? WHERE device_id=? AND generation=?",(dumps({"body":body,"signature":signature}),body["subject"],latest))
+                append_record(db,{"kind":"revocation","body":body,"signature":signature})
                 db.execute("UPDATE devices SET status='revoked' WHERE device_id=?",(body["subject"],))
                 db.execute("COMMIT")
             except Exception:
