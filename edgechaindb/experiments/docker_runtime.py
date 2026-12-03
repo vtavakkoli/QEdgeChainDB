@@ -307,7 +307,7 @@ class DynamicDockerExperiment:
                 cap_add = ["NET_ADMIN"] if self.settings.packet_loss_mode == "netem" and case.packet_loss_percent > 0 else None
                 worker = self.client.containers.run(
                     self.settings.image,
-                    ["python", "-m", "qedgechaindb.experiments.worker"],
+                    ["python", "-m", "edgechaindb.experiments.worker"],
                     name=worker_name,
                     detach=True,
                     network=network.name,

@@ -1,23 +1,113 @@
 # QEdgeChainDB
 ### Post-Quantum Secure Edge Blockchain Database
 
-[![Research prototype](https://img.shields.io/badge/status-research%20prototype-orange)](https://github.com/vtavakkoli/QEdgeChainDB)
-[![Target signature](https://img.shields.io/badge/target-ML--DSA--65-blue)](https://csrc.nist.gov/pubs/fips/204/final)
-[![Target hash](https://img.shields.io/badge/target-SHA--384-blue)](https://csrc.nist.gov/pubs/fips/180-4/upd1/final)
+[![CI](https://github.com/vtavakkoli/QEdgeChainDB/actions/workflows/ci.yml/badge.svg)](https://github.com/vtavakkoli/QEdgeChainDB/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![License](https://img.shields.io/github/license/vtavakkoli/QEdgeChainDB)](LICENSE)
+[![ML-DSA-65](https://img.shields.io/badge/Signature-ML--DSA--65-006D77)](https://csrc.nist.gov/pubs/fips/204/final)
+[![SHA-384](https://img.shields.io/badge/Hash-SHA--384-006D77)](https://csrc.nist.gov/pubs/fips/180-4/upd1/final)
+[![Docker](https://img.shields.io/badge/Docker-lab-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
+[![Protocol](https://img.shields.io/badge/Protocol-v2-5746AF)](docs/QEDGECHAIN_SECURITY.md)
+[![Status](https://img.shields.io/badge/Status-experimental-orange)](SECURITY.md)
 
-QEdgeChainDB is the post-quantum security successor to [EdgeChainDB](https://github.com/vtavakkoli/EdgeChainDB), an edge-first tamper-evident IoT telemetry ledger. The project targets quantum-resistant device authentication, quorum-certified blocks, deterministic CBOR, secure offline recovery, and a hardened API.
+**QEdgeChainDB** is an edge-first, tamper-evident IoT telemetry ledger designed to resist future quantum attacks on digital signatures. It extends [EdgeChainDB](https://github.com/vtavakkoli/EdgeChainDB) with NIST-standardized ML-DSA-65 signatures, SHA-384 commitments, a versioned protocol, protected key files and an authenticated API boundary.
 
-**Status:** initialization; implementation and integration validation are pending. Not a production security product.
+> Research prototype v0.1.0. Integration tests and security review are required. Post-quantum signatures do not make an entire system quantum-secure. The Docker Compose stack is for an isolated, trusted research lab only.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    D[IoT devices: ML-DSA-65] --> O[Offline event queue]
+    O --> G[Gateway: authenticated API]
+    G --> V[Signature and sequence validation]
+    V --> L[SQLite ledger]
+    L --> M[SHA-384 Merkle tree]
+    M --> Q[ML-DSA-65 quorum certificates]
+    Q --> P[Integrity verification and proofs]
+    P --> B[Benchmark and audit reports]
+    G -. planned hybrid PQ TLS .-> T[Secure transport]
+    Q -. planned .-> I[Independent validators and external witnesses]
+```
+
+## Security profile
+
+| Function | Implementation / status |
+|---|---|
+| Device and authority signatures | ML-DSA-65, FIPS 204; 1,952-byte public keys, 3,309-byte signatures |
+| Event, block, policy and Merkle commitments | SHA-384, 48-byte digests |
+| Key identifiers | Full SHA-384 with domain separation |
+| Wire protocol | v2, deterministic CBOR, reject legacy keys and ledger formats |
+| Private-key files | Password-protected PKCS#8 in authenticated mode; owner-only permissions |
+| API boundary | Distinct administrator and read-only bearer tokens, bounded request body |
+| Replay protection | Sequential event chains and signed previous hash |
+| Quorum | Distinct authority keys; co-located signers remain a research limitation |
+| Transport, storage and independent consensus | Planned; not yet implemented |
+
+The default non-lab API requires secret files. Its current bearer-token policy does not provide per-device authorization, and bearer credentials must never be transmitted over unencrypted networks. See [security details](docs/QEDGECHAIN_SECURITY.md).
+
+## Quick start (local research)
+
+Requirements: Python 3.11+, a cryptography 50.x backend with ML-DSA support, and fresh keys/database. Do not reuse EdgeChainDB data or secrets.
+
+```bash
+git clone https://github.com/vtavakkoli/QEdgeChainDB.git
+cd QEdgeChainDB
+python -m pip install -e ".[dev]"
+python -m pytest
+```
+
+Run the isolated demo (no public network exposure):
+
+```bash
+QEDGECHAIN_LAB_MODE=1 edgechain-demo --help
+QEDGECHAIN_LAB_MODE=1 python -m edgechaindb.validation --profile smoke --result-dir result/validation
+```
+
+PowerShell:
+
+```powershell
+$env:QEDGECHAIN_LAB_MODE = "1"
+python -m edgechaindb.validation --profile smoke --result-dir result/validation
+Remove-Item Env:QEDGECHAIN_LAB_MODE
+```
+
+The Python module and CLI names remain compatible with upstream (edgechaindb and edgechain-*). The distribution package is qedgechaindb.
+
+### Docker research lab
+
+```bash
+docker compose config --quiet
+docker compose build test
+docker compose run --rm --no-deps test python -m pytest
+docker compose up -d --build
+```
+
+The monitor and API bind to localhost in the Compose configuration. The stack explicitly enables insecure lab mode and includes Docker socket access for experiment orchestration. Use only a trusted, isolated test host; it is not a production deployment template. Stop the lab with `docker compose down`.
+
+## Research and reproducibility
+
+Use the original EdgeChainDB implementation as the classical Ed25519/SHA-256 baseline, and QEdgeChainDB as the PQ profile. Measure actual signature and key sizes, signing/verification latency, throughput, finalization latency, storage and bandwidth costs, energy, offline recovery, and adversarial tamper detection.
+
+```bash
+docker compose --profile validation run --rm validation
+docker compose --profile experiment run --rm experiment
+```
+
+Existing benchmark harnesses and experiment matrices were ported from upstream. No original benchmark results are represented as new PQ measurements.
 
 ## Security roadmap
-- ML-DSA-65 signatures and SHA-384 event/block/Merkle hashing.
-- Versioned wire protocol, legacy rejection, protected private keys.
-- Authenticated API, bounded requests, independently operated validators.
-- Hybrid post-quantum TLS, storage encryption, key lifecycle and external checkpoints.
-- Reproducible benchmarks against the original EdgeChainDB.
+
+1. Hybrid ML-KEM-768 TLS and mutual authentication.
+2. Independent validators, authenticated membership and BFT finality.
+3. Per-device enrollment and authorization, key rotation/revocation and hardware-backed keys.
+4. Database and backup encryption, external checkpoint witnesses and rollback detection.
+5. Supply-chain controls, independent audit, fuzzing and security evaluation.
 
 ## Keywords
-Post-quantum cryptography, quantum-resistant blockchain, IoT security, edge computing, distributed ledger, ML-DSA, ML-KEM, Merkle trees, zero trust, cryptographic agility, Byzantine fault tolerance, tamper-evident storage.
 
-## Upstream
-Original implementation and research baseline: [EdgeChainDB](https://github.com/vtavakkoli/EdgeChainDB). The original repository is unchanged.
+Post-quantum cryptography · Quantum-resistant blockchain · Edge computing · IoT security · Distributed ledger · ML-DSA · ML-KEM · Merkle trees · Tamper-evident storage · Zero trust · Cryptographic agility · Byzantine fault tolerance · Secure telemetry · Quantum security · Offline-first systems
+
+## Provenance and license
+
+Derived from [EdgeChainDB](https://github.com/vtavakkoli/EdgeChainDB) at upstream commit [37d5f64](https://github.com/vtavakkoli/EdgeChainDB/commit/37d5f64a3933cd8b3747923cb6f88f6aecb50b8f). Original attribution and MIT license are retained. The upstream paper and citation files document the baseline, not a published QEdgeChainDB evaluation. See [PAPER.md](PAPER.md), [CHANGELOG.md](CHANGELOG.md) and [SECURITY.md](SECURITY.md).
