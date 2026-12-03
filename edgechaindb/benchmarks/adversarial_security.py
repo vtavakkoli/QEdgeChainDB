@@ -3,9 +3,8 @@ import argparse
 import json
 import time
 from statistics import median
-from . import __name__ as _package
 from ..crypto import KeyPair, verify_signature
-from ..advanced_security import StorageCipher, sign_batch,verify_batch
+from ..advanced_security import StorageCipher
 from cryptography.exceptions import InvalidTag
 
 def run(trials):
