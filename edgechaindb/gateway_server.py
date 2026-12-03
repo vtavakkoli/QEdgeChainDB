@@ -49,6 +49,8 @@ async def serve_dual_port(
     port 3030 and makes the monitor a real listener inside the gateway container.
     """
 
+    if os.getenv("QEDGECHAIN_LAB_MODE")!="1" and host not in ("127.0.0.1","::1","localhost"):
+        raise ValueError("non-lab gateway must bind to loopback behind trusted TLS proxy")
     app = create_app(
         database_path=database_path,
         node_key_path=node_key_path,

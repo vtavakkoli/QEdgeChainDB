@@ -14,6 +14,10 @@
 
 > Research prototype v0.1.0. Integration tests and security review are required. Post-quantum signatures do not make an entire system quantum-secure. The Docker Compose stack is for an isolated, trusted research lab only.
 
+## Advanced security integration (experimental)
+
+The [advanced security guide](docs/ADVANCED_SECURITY.md) documents configuration, scope and limitations of encrypted telemetry and outboxes, pinned-root device certificates, rotation/revocation, independent validator voting, scoped credentials, hybrid TLS proxy and witness tooling. The original Docker lab remains intentionally separate. The independent audit is not complete.
+
 ## Architecture
 
 ```mermaid
@@ -42,7 +46,7 @@ flowchart TD
 | API boundary | Distinct administrator and read-only bearer tokens, bounded request body |
 | Replay protection | Sequential event chains and signed previous hash |
 | Quorum | Distinct authority keys; co-located signers remain a research limitation |
-| Transport, storage and independent consensus | Planned; not yet implemented |
+| Transport, storage and independent consensus | Hybrid TLS proxy template, encrypted fields, independent fixed-membership voting; full BFT liveness and volume encryption pending |
 
 The default non-lab API requires secret files. Its current bearer-token policy does not provide per-device authorization, and bearer credentials must never be transmitted over unencrypted networks. See [security details](docs/QEDGECHAIN_SECURITY.md).
 

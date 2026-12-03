@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from .crypto import KeyPair, key_id
+from .hardware_signer import configured_signer
 from .device import DeviceClient
 from .observability import get_logger
 from .outbox import DurableOutbox
@@ -161,6 +162,31 @@ def _sync_and_flush(
         client_state.restore(server_sequence, bytes.fromhex(server_hash))
 
     delivered = 0
+    # Adaptive transport batches preserve individual event signatures.
+    while os.getenv("QEDGECHAIN_LAB_MODE")!="1" and len(outbox)>1:
+        batch=[]
+        size=0
+        for wire in outbox.items()[:32]:
+            item_size=len(json.dumps(wire,ensure_ascii=True).encode())
+            if size+item_size>200000:
+                break
+            batch.append(wire)
+            size+=item_size
+        if len(batch)<2:
+            break
+        response=client.post("/events/batch",json={"events":batch})
+        response.raise_for_status()
+        result=response.json()
+        count=int(result["accepted_count"])
+        if not 0<=count<=len(batch) or len(result["results"])!=count:
+            raise DeviceStateError("invalid batch acknowledgment")
+        for wire,ack in zip(batch[:count],result["results"]):
+            if not ack.get("accepted") or ack.get("event_hash")!=wire["event_hash"]:
+                raise DeviceStateError("batch acknowledgment mismatch")
+            outbox.acknowledge(int(wire["sequence"]))
+            delivered+=1
+        if not result.get("complete") or count!=len(batch):
+            raise DeviceStateError("partial batch retained for recovery")
     for wire in outbox.items():
         result = submit_with_retry(client, wire, retries, 0.2, logger=logger)
         if not result.get("accepted"):
@@ -218,7 +244,7 @@ def run_device(
     state_dir.mkdir(parents=True, exist_ok=True)
     key_path = state_dir / "device.key"
     key_existed = key_path.exists()
-    key = KeyPair.load_or_create(key_path)
+    key = configured_signer(key_path)
     state_path = state_dir / "state.json"
     outbox = DurableOutbox(
         state_dir / "outbox.json", max_items=max_buffered_events
@@ -345,7 +371,6 @@ def run_device(
                 logger.info(
                     "sensor_sample_buffered",
                     sequence=event.sequence,
-                    payload=payload,
                     buffered_events=len(outbox),
                     state_path=str(state_path),
                 )

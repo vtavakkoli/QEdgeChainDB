@@ -1,5 +1,7 @@
 # QEdgeChainDB v2 security profile
 
+> Historical v0.1 profile. See [advanced security guide](ADVANCED_SECURITY.md) for newer integration details and limitations.
+
 ## Implemented design
 
 - FIPS 204 ML-DSA-65 signatures for device events and authority votes, with a protocol signing context.

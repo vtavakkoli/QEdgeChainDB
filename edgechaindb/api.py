@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from .canonical import loads
 from .cluster_control import ALLOWED_ACTIONS, DockerClusterController
+from .hardware_signer import configured_signer
 from .crypto import KeyPair, PUBLIC_KEY_BYTES, SIGNATURE_BYTES, HASH_BYTES, PROTOCOL_VERSION
 from .security_gate import install_security_gate
 from .dashboard import render_dashboard
@@ -100,9 +101,11 @@ def create_app(
 
     if os.getenv("QEDGECHAIN_LAB_MODE") != "1" and not os.getenv("QEDGECHAIN_STORAGE_KEY_FILE"):
         raise RuntimeError("encrypted telemetry storage required outside lab mode")
+    if os.getenv("QEDGECHAIN_LAB_MODE")!="1" and (not pinned_members or not os.getenv("QEDGECHAIN_PKI_ROOT_PUBLIC_FILE") or not os.getenv("QEDGECHAIN_VALIDATOR_STATE")):
+        raise RuntimeError("non-lab gateway requires pinned validators, root PKI and durable vote state")
     database = Database(database_path)
     ledger = EdgeChainLedger(database, quorum_threshold=quorum_threshold)
-    node_key = KeyPair.load_or_create(node_key_path)
+    node_key = configured_signer(node_key_path)
     authority_keys: list[tuple[str, KeyPair]] = [(node_id, node_key)]
     ledger.register_authority(node_id, node_key.public_bytes)
     if pinned_members:

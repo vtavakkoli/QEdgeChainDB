@@ -39,7 +39,7 @@ def durable_block_vote(ledger,height,authority,signer,state_path):
 def main():
     from .ledger import EdgeChainLedger
     from .store import Database
-    from .crypto import KeyPair
+    from .hardware_signer import configured_signer
     p=argparse.ArgumentParser(description="Validate a locally controlled candidate SQLite snapshot and emit a vote")
     p.add_argument("--snapshot",required=True)
     p.add_argument("--key",required=True)
@@ -48,10 +48,10 @@ def main():
     p.add_argument("--state",required=True)
     a=p.parse_args()
     members=load_members()
-    if not members or not Path(a.snapshot).is_file() or not Path(a.key).is_file():
+    if not members or not Path(a.snapshot).is_file() or (not Path(a.key).is_file() and not os.getenv("QEDGECHAIN_SIGNER_SOCKET")):
         p.error("pinned membership and existing candidate and key required")
     ledger=EdgeChainLedger(Database(a.snapshot),quorum_threshold=2*len(members)//3+1)
-    sig=durable_block_vote(ledger,a.height,a.authority,KeyPair.load_or_create(a.key),a.state)
+    sig=durable_block_vote(ledger,a.height,a.authority,configured_signer(a.key),a.state)
     print(json.dumps({"authority_id":a.authority,"signature":sig.hex()}))
 
 if __name__=="__main__":
