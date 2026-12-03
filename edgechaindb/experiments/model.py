@@ -65,7 +65,7 @@ class ExperimentCase:
 
 @dataclass(frozen=True)
 class ExecutionSettings:
-    image: str = "edgechaindb:0.8.3"
+    image: str = "qedgechaindb:0.1.0"
     packet_loss_mode: str = "netem"
     gateway_start_timeout_seconds: int = 120
     run_timeout_seconds: int = 7200

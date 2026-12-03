@@ -208,7 +208,7 @@ code{{font-size:12px;white-space:pre-wrap;word-break:break-word}} details pre{{w
   <div class="card metric"><span>Failed</span><strong>{summary['failed']}</strong></div>
   <div class="card metric"><span>Skipped</span><strong>{summary['skipped']}</strong></div>
 </section>
-<section class="card"><h2>Test topology</h2><div class="arch"><div class="node">20 isolated device containers<br><small>persistent Ed25519 identity + micro-chain</small></div><div class="arrow">→</div><div class="node">Private Docker bridge network<br><small>HTTP transport with retry-safe delivery</small></div><div class="arrow">→</div><div class="node">Gateway ledger<br><small>SQLite WAL + Merkle blocks + signatures</small></div></div></section>
+<section class="card"><h2>Test topology</h2><div class="arch"><div class="node">20 isolated device containers<br><small>persistent ML-DSA-65 identity + micro-chain</small></div><div class="arrow">→</div><div class="node">Private Docker bridge network<br><small>HTTP transport with retry-safe delivery</small></div><div class="arrow">→</div><div class="node">Gateway ledger<br><small>SQLite WAL + Merkle blocks + signatures</small></div></div></section>
 <br>
 <section class="card"><h2>Scenario results</h2><table><thead><tr><th>Status</th><th>Scenario</th><th>Duration</th><th>Evidence</th><th>Metrics</th></tr></thead><tbody>{''.join(scenario_rows)}</tbody></table></section>
 <br>
@@ -491,7 +491,7 @@ def run_suite(args: argparse.Namespace) -> int:
             "Initial security-device enrollment",
             "Identity",
             lambda: (
-                "A new Ed25519 device identity was enrolled",
+                "A new ML-DSA-65 device identity was enrolled",
                 enroll(gateway, test_id, key),
             ),
         )

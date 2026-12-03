@@ -156,6 +156,7 @@ class DynamicDockerExperiment:
         # do not receive the Docker socket and therefore must not initialize the
         # dashboard's Compose controller. Ledger/API observability remains active.
         return {
+            "QEDGECHAIN_LAB_MODE": "1",
             "EDGECHAIN_LOG_LEVEL": "WARNING",
             "EDGECHAIN_CLUSTER_CONTROL_ENABLED": "0",
             "EDGECHAIN_EXPERIMENT_RUN_ID": case.run_id,
@@ -169,7 +170,7 @@ class DynamicDockerExperiment:
         They can therefore outlive the runner. A resumed campaign must remove
         those labelled resources before recreating deterministic names.
         """
-        label = f"edgechaindb.experiment={case.run_id}"
+        label = f"qedgechaindb.experiment={case.run_id}"
         removed = {"containers": 0, "networks": 0, "volumes": 0}
 
         for container in self.client.containers.list(all=True, filters={"label": label}):
@@ -231,8 +232,8 @@ class DynamicDockerExperiment:
 
         try:
             self._cleanup_stale_case_resources(case)
-            network = self.client.networks.create(network_name, driver="bridge", internal=True, labels={"edgechaindb.experiment": case.run_id})
-            volume = self.client.volumes.create(name=volume_name, labels={"edgechaindb.experiment": case.run_id})
+            network = self.client.networks.create(network_name, driver="bridge", internal=True, labels={"qedgechaindb.experiment": case.run_id})
+            volume = self.client.volumes.create(name=volume_name, labels={"qedgechaindb.experiment": case.run_id})
             if self.runner_container is not None:
                 network.connect(self.runner_container)
                 attached_runner = True
@@ -264,7 +265,7 @@ class DynamicDockerExperiment:
                 tmpfs={"/tmp": "rw,noexec,nosuid,size=64m"},
                 cap_drop=["ALL"],
                 security_opt=["no-new-privileges:true"],
-                labels={"edgechaindb.experiment": case.run_id, "edgechaindb.role": "gateway"},
+                labels={"qedgechaindb.experiment": case.run_id, "qedgechaindb.role": "gateway"},
                 environment=self._gateway_environment(case),
             )
             if self.runner_container is not None:
@@ -306,15 +307,16 @@ class DynamicDockerExperiment:
                 cap_add = ["NET_ADMIN"] if self.settings.packet_loss_mode == "netem" and case.packet_loss_percent > 0 else None
                 worker = self.client.containers.run(
                     self.settings.image,
-                    ["python", "-m", "edgechaindb.experiments.worker"],
+                    ["python", "-m", "qedgechaindb.experiments.worker"],
                     name=worker_name,
                     detach=True,
                     network=network.name,
                     cap_drop=["ALL"],
                     cap_add=cap_add,
                     security_opt=["no-new-privileges:true"],
-                    labels={"edgechaindb.experiment": case.run_id, "edgechaindb.role": "device", "edgechaindb.device_index": str(index)},
+                    labels={"qedgechaindb.experiment": case.run_id, "qedgechaindb.role": "device", "qedgechaindb.device_index": str(index)},
                     environment={
+                        "QEDGECHAIN_LAB_MODE": "1",
                         "DEVICE_ID": f"matrix-{case.case_key[:8]}-{index:03d}",
                         "GATEWAY_URL": f"http://{gateway_name}:8000",
                         "DEVICE_EVENTS": str(event_count),

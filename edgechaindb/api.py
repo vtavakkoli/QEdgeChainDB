@@ -113,7 +113,7 @@ def create_app(
     app.state.authority_count = authority_count
     app.state.quorum_threshold = quorum_threshold
     app.state.seal_lock = threading.Lock()
-    app.state.cluster_controller = DockerClusterController()
+    app.state.cluster_controller = DockerClusterController(enabled=False) if os.getenv("QEDGECHAIN_LAB_MODE") != "1" else DockerClusterController()
     app.state.result_dir = Path(os.getenv("EDGECHAIN_RESULT_DIR", "result"))
     app.state.started_monotonic = time.monotonic()
     app.state.started_at = datetime.now(timezone.utc).isoformat()

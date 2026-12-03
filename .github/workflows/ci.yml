@@ -45,6 +45,8 @@ jobs:
         run: python -m pytest
 
       - name: Run validation smoke profile
+        env:
+          QEDGECHAIN_LAB_MODE: '1'
         if: matrix.python-version == '3.12'
         run: python -m edgechaindb.validation --profile smoke --result-dir result/validation-ci
 

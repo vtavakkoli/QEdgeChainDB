@@ -54,7 +54,7 @@ class DockerClusterController:
         enabled: bool | None = None,
     ) -> None:
         self.project_name = project_name or os.getenv(
-            "EDGECHAIN_COMPOSE_PROJECT", "edgechaindb"
+            "EDGECHAIN_COMPOSE_PROJECT", "qedgechaindb"
         )
         if enabled is None:
             raw_enabled = os.getenv("EDGECHAIN_CLUSTER_CONTROL_ENABLED", "1").strip().lower()
