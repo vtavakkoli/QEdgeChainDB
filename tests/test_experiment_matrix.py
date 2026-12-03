@@ -296,7 +296,7 @@ def test_dynamic_runtime_cleans_stale_resources_before_resume(monkeypatch):
         def __init__(self, resources):
             self.resources = resources
         def list(self, **kwargs):
-            assert kwargs["filters"]["label"].startswith("edgechaindb.experiment=")
+            assert kwargs["filters"]["label"].startswith("qedgechaindb.experiment=")
             return self.resources
 
     class Client:
