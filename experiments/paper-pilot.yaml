@@ -1,0 +1,21 @@
+name: QEdgeChainDB paper system pilot (actual Docker workers)
+repetitions: 1
+matrix:
+  devices: [3]
+  events: [90]
+  block_size: [16]
+  authority_thresholds:
+    - {authorities: 4, threshold: 3}
+  packet_loss_percent: [0, 5]
+  outage_seconds: [0, 3]
+execution:
+  image: qedgechaindb:0.1.0
+  packet_loss_mode: application
+  gateway_start_timeout_seconds: 90
+  run_timeout_seconds: 300
+  reconnect_grace_seconds: 90
+  cleanup_successful_runs: true
+  retain_failed_containers: false
+  collect_success_logs: true
+  max_latency_samples_per_device: 2000
+  worker_generation_batch: 16

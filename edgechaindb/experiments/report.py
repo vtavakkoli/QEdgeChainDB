@@ -89,6 +89,14 @@ def flatten_result(result: dict[str, Any]) -> dict[str, Any]:
     row.update(
         {
             "events_delivered": metrics.get("events_delivered"),
+            "events_finalized": metrics.get("events_finalized"),
+            "source_proofs_checked": metrics.get("source_proofs_checked"),
+            "source_proofs_expected": metrics.get("source_proofs_expected"),
+            "acceptance_errors": metrics.get("acceptance_errors"),
+            "effective_packet_loss_modes": metrics.get("effective_packet_loss_modes"),
+            "netem_fallback_workers": metrics.get("netem_fallback_workers"),
+            "campaign_wall_seconds": metrics.get("campaign_wall_seconds"),
+            "submitted_json_body_bytes_including_retries": metrics.get("submitted_json_body_bytes_including_retries"),
             "elapsed_seconds": metrics.get("elapsed_seconds"),
             "blocks": metrics.get("blocks"),
             "ledger_valid": metrics.get("ledger_valid"),

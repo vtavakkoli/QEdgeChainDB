@@ -1,0 +1,40 @@
+name: Paper system pilot
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  system:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build isolated research image
+        run: docker compose build test experiment
+      - name: Prepare dedicated artifact directories
+        run: |
+          mkdir -p result/experiments
+          # Compose lab services deliberately drop DAC_OVERRIDE. Allow only the
+          # dedicated evidence directories to be written by their container UID.
+          sudo chown 0:0 result result/experiments
+          sudo chmod 755 result result/experiments
+      - name: Concurrent HTTP crash recovery pilot
+        run: docker compose run --rm --no-deps test python -m edgechaindb.benchmarks.paper_system --profile pilot --out /app/result/ci-paper-http
+      - name: Actual multi-container gateway/device matrix
+        run: |
+          docker compose --profile experiment run --rm --no-deps experiment python -m edgechaindb.experiments.runner --config /app/experiments/paper-pilot.yaml --result-dir /result/experiments/ci-paper-matrix --report-every 1
+      - name: Upload paper evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-system-evidence
+          path: |
+            result/ci-paper-http
+            result/experiments/ci-paper-matrix
+          if-no-files-found: warn
+      - name: Stop Compose
+        if: always()
+        run: docker compose down --remove-orphans

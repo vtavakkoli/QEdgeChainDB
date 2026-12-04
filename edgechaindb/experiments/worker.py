@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 import os
@@ -145,6 +145,9 @@ class SharedState:
     network_errors: int = 0
     signing_cpu_ns: int = 0
     wire_bytes: int = 0
+    source_tip: str | None = None
+    source_samples: dict[str, str] = field(default_factory=dict)
+    submitted_wire_bytes: int = 0
     generator_done: bool = False
     error: str | None = None
 
@@ -210,6 +213,9 @@ def _generator(
             batch.append((event.sequence, encoded, wire_bytes, time.time_ns()))
             with lock:
                 shared.generated += 1
+                shared.source_tip = event.event_hash.hex()
+                if index in {1, (events+1)//2, events}:
+                    shared.source_samples[str(index)] = shared.source_tip
                 shared.signing_cpu_ns += signing_cpu_ns
                 shared.wire_bytes += wire_bytes
             if len(batch) >= batch_size:
@@ -299,11 +305,13 @@ def _sender(
 
                 wire = json.loads(str(row["wire_json"]))
                 started = time.perf_counter_ns()
+                with lock:
+                    shared.submitted_wire_bytes += len(httpx.Request("POST", "http://localhost", json=wire).content)
                 response = client.post("/events", json=wire)
                 elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
                 response.raise_for_status()
                 value = response.json()
-                if not value.get("accepted"):
+                if not value.get("accepted") or value.get("event_hash") != wire["event_hash"]:
                     raise RuntimeError(f"gateway rejected event: {value}")
                 outbox.acknowledge(int(row["sequence"]))
                 latency.add(elapsed_ms)
@@ -428,6 +436,9 @@ def run_worker(
         "events_target": events,
         "events_generated": snapshot.generated,
         "events_delivered": snapshot.delivered,
+        "source_tip": snapshot.source_tip,
+        "source_samples": snapshot.source_samples,
+        "submitted_json_body_bytes_including_retries": snapshot.submitted_wire_bytes,
         "duplicate_deliveries": snapshot.duplicate_deliveries,
         "network_errors": snapshot.network_errors,
         "simulated_packet_drops": snapshot.simulated_packet_drops,
