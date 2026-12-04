@@ -14,6 +14,13 @@ jobs:
       - uses: actions/checkout@v6
       - name: Build isolated research image
         run: docker compose build test experiment
+      - name: Prepare dedicated artifact directories
+        run: |
+          mkdir -p result/experiments
+          # Compose lab services deliberately drop DAC_OVERRIDE. Allow only the
+          # dedicated evidence directories to be written by their container UID.
+          sudo chown 0:0 result result/experiments
+          sudo chmod 755 result result/experiments
       - name: Concurrent HTTP crash recovery pilot
         run: docker compose run --rm --no-deps test python -m edgechaindb.benchmarks.paper_system --profile pilot --out /app/result/ci-paper-http
       - name: Actual multi-container gateway/device matrix
