@@ -20,6 +20,7 @@ import httpx
 
 from ..observability import get_logger
 from .model import ExecutionSettings, ExperimentCase
+from .acceptance import check_campaign
 
 log = get_logger("experiment-docker-runtime")
 
@@ -385,17 +386,36 @@ class DynamicDockerExperiment:
 
             # Seal any partial final block.
             with httpx.Client(base_url=base_url, timeout=60) as client:
+                seal_deadline=time.monotonic()+max(60,min(1800,case.events/20))
                 while True:
-                    stats = client.get("/stats").json()
+                    if time.monotonic()>seal_deadline:
+                        raise TimeoutError("final block sealing exceeded deadline")
+                    response=client.get("/stats")
+                    response.raise_for_status()
+                    stats=response.json()
                     pending = int(stats.get("pending_events", 0))
                     if pending <= 0:
                         break
                     response = client.post("/blocks/seal", params={"max_events": min(case.block_size, pending)})
                     response.raise_for_status()
+                    updated=client.get("/stats")
+                    updated.raise_for_status()
+                    if int(updated.json()["pending_events"])>=pending:
+                        raise RuntimeError("block sealing made no progress")
                 verify = client.get("/verify", timeout=max(60.0, min(600.0, case.events / 1000))).json()
                 blocks = client.get("/blocks").json()
                 database_info = client.get("/database/info", params={"quick_check": "true"}).json()
                 final_health = client.get("/health").json()
+                devices_response=client.get("/devices")
+                devices_response.raise_for_status()
+                devices=devices_response.json()
+                proofs={}
+                for item in worker_metrics:
+                    for digest in item.get("source_samples",{}).values():
+                        response=client.get(f"/proofs/{digest}")
+                        proofs[digest]=response.json() if response.status_code==200 else {}
+                acceptance=check_campaign(case,worker_metrics,final_health,verify,database_info,blocks,devices,proofs)
+                (run_dir/"acceptance.json").write_text(json.dumps({"acceptance":acceptance,"devices":devices,"proofs":proofs},indent=2),encoding="utf-8")
 
             elapsed = workers_completed_at - workers_started_at
             active_delivery_elapsed = workers_completed_at - (gateway_restarted_at or workers_started_at)
@@ -410,7 +430,7 @@ class DynamicDockerExperiment:
             storage_bytes = int(database_info.get("database_bytes", 0)) + int(database_info.get("wal_bytes", 0))
             resource_metrics = sampler.stop() if sampler is not None else {}
             sampler = None
-            success = bool(verify.get("valid")) and delivered == case.events and int(final_health.get("events", 0)) == case.events
+            success = acceptance["passed"]
             recovery_seconds = (workers_completed_at - gateway_restarted_at) if gateway_restarted_at is not None else 0.0
             result = {
                 "status": "PASS" if success else "FAIL",
@@ -420,6 +440,11 @@ class DynamicDockerExperiment:
                 "case": case.to_dict(),
                 "metrics": {
                     "events_delivered": delivered,
+                    "events_finalized": acceptance["finalized_events"],
+                    "source_proofs_checked": acceptance["source_proofs_checked"],
+                    "source_proofs_expected": acceptance["source_proofs_expected"],
+                    "acceptance_errors": acceptance["errors"],
+                    "submitted_json_body_bytes_including_retries": sum(int(w.get("submitted_json_body_bytes_including_retries",0)) for w in worker_metrics),
                     "devices_completed": len(worker_metrics),
                     "elapsed_seconds": round(elapsed, 6),
                     "gateway_ingest_events_per_second": round(delivered / active_delivery_elapsed, 3) if active_delivery_elapsed else None,
@@ -459,8 +484,7 @@ class DynamicDockerExperiment:
                 ],
             }
             if not success:
-                result["error"] = "completeness or ledger verification failed"
-                raise RuntimeError(result["error"])
+                result["error"] = "acceptance failed: " + "; ".join(acceptance["errors"])
         except Exception as exc:
             resource_metrics = sampler.stop() if sampler is not None else {}
             sampler = None
