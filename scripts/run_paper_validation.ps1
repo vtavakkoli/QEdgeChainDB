@@ -3,6 +3,7 @@ param(
     [string]$Campaign = "",
     [int]$MaxRuns = 0,
     [switch]$PlanOnly,
+    [switch]$RerunFailed,
     [switch]$SkipHttpStudy,
     [switch]$SkipResearchStudies,
     [switch]$SkipMatrix
@@ -40,11 +41,22 @@ if (-not (Test-Path (Join-Path $hostRoot "host-manifest.json"))) {
 }
 $matrix = @("compose","--profile","experiment","run","--rm","--no-deps","experiment","python","-m","edgechaindb.experiments.runner","--config","/app/experiments/$config","--result-dir",$matrixRoot,"--resume","--report-every","1")
 if ($MaxRuns -gt 0) { $matrix += @("--max-runs","$MaxRuns") }
+if ($RerunFailed) { $matrix += @("--rerun-failed") }
 if ($PlanOnly) { Invoke-Docker ($matrix + @("--dry-run")); return }
 $studyProfile = if ($Profile -eq "pilot") { "pilot" } else { "full" }
 $researchProfile = if ($Profile -eq "pilot") { "smoke" } else { "full" }
 $reps = if ($Profile -eq "pilot") { "2" } else { "10" }
 $testArgs = @("compose","run","--rm","--no-deps","test","python","-m")
+function Assert-SuccessfulStage([string]$Path, [string]$Evidence, [string]$Kind) {
+    if (-not (Test-Path $Path)) { return }
+    $target = Join-Path $Path $Evidence
+    if (-not (Test-Path $target)) { throw "Incomplete stage $Path. Preserve evidence and choose a new campaign or explicitly skip that stage." }
+    $data = Get-Content $target -Raw | ConvertFrom-Json
+    if ($Kind -eq "http" -and ($data.failed -ne 0 -or $data.passed -ne $data.planned)) { throw "Failed HTTP study: $Path" }
+    if ($Kind -eq "pq" -and -not $data.artifacts) { throw "Incomplete PQ study: $Path" }
+}
+if (-not $SkipHttpStudy) { Assert-SuccessfulStage (Join-Path $hostRoot "http-study") "summary.json" "http" }
+if (-not $SkipResearchStudies) { Assert-SuccessfulStage (Join-Path $hostRoot "pq-study") "manifest.json" "pq" }
 if (-not $SkipHttpStudy -and -not (Test-Path (Join-Path $hostRoot "http-study"))) {
     Invoke-Docker ($testArgs + @("edgechaindb.benchmarks.paper_system","--profile",$studyProfile,"--out","$root/http-study"))
 }
@@ -54,6 +66,12 @@ if (-not $SkipResearchStudies) {
     if (-not (Test-Path (Join-Path $hostRoot "recovery.json"))) { Invoke-Docker ($testArgs + @("edgechaindb.benchmarks.security_recovery","--repetitions",$reps,"--out","$root/recovery.json")) }
     if (-not (Test-Path (Join-Path $hostRoot "batching.json"))) { Invoke-Docker ($testArgs + @("edgechaindb.benchmarks.batching_policy","--repetitions",$reps,"--out","$root/batching.json")) }
 }
-if (-not $SkipMatrix) { Invoke-Docker $matrix }
+if (-not $SkipMatrix) {
+    Invoke-Docker $matrix
+    $summaryPath = Join-Path "result/experiments/paper/$Campaign" "summary.json"
+    $summary = Get-Content $summaryPath -Raw | ConvertFrom-Json
+    if ($summary.coverage.failed_runs -gt 0) { throw "Matrix includes failed runs. Inspect the report; use -RerunFailed to retry and retain attempt history." }
+    if ($MaxRuns -le 0 -and $summary.coverage.remaining_runs -gt 0) { throw "Incomplete matrix: inspect the report." }
+}
 Write-Host "Evidence: result/paper/$Campaign"
 Write-Host "Docker matrix report: result/experiments/paper/$Campaign/report.html"

@@ -20,7 +20,7 @@ def check_campaign(case,workers,health,verify,database,blocks,devices,proofs):
     expected={f"matrix-{case.case_key[:8]}-{i:03d}":n for i,n in enumerate(distribution,1)}
     by_device={d["device_id"]:d for d in devices}
     require(len(by_device)==len(devices),"duplicate device records")
-    require(set(by_device)=={w["device_id"] for w in workers if w.get("events_target",0)>0} or set(by_device)==set(expected),"device enrollment set")
+    require({name for name,n in expected.items() if n>0} <= set(by_device) <= set(expected),"device enrollment set")
     require(len({w["device_id"] for w in workers})==len(workers) and set(w["device_id"] for w in workers)==set(expected),"worker identities")
     blocks_by_height={b["height"]:b for b in blocks}
     proof_count=0;expected_proof_count=0
