@@ -29,10 +29,10 @@ New-Item -ItemType Directory -Force $hostRoot | Out-Null
 if (-not (Test-Path (Join-Path $hostRoot "host-manifest.json"))) {
     $revision = (& git rev-parse HEAD | Out-String).Trim()
     $dirty = (& git status --porcelain --untracked-files=no | Out-String).Trim()
-    if ($dirty) { throw "Tracked source changes: commit or restore them before the paper run" }
+    if ($dirty) { Write-Warning "Local tracked changes detected. Continuing; the manifest marks this run as a modified checkout." }
     $image = (& docker image inspect qedgechaindb:0.1.0 --format '{{.Id}}' | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Cannot identify test image" }
-    @{commit=$revision;image_id=$image;profile=$Profile;campaign=$Campaign;date_utc=(Get-Date).ToUniversalTime().ToString("o");docker_version=(& docker version --format '{{.Server.Version}}' | Out-String).Trim();host_os=[System.Environment]::OSVersion.VersionString;logical_cpus=[System.Environment]::ProcessorCount} | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $hostRoot "host-manifest.json")
+    @{commit=$revision;working_tree_modified=[bool]$dirty;image_id=$image;profile=$Profile;campaign=$Campaign;date_utc=(Get-Date).ToUniversalTime().ToString("o");docker_version=(& docker version --format '{{.Server.Version}}' | Out-String).Trim();host_os=[System.Environment]::OSVersion.VersionString;logical_cpus=[System.Environment]::ProcessorCount} | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $hostRoot "host-manifest.json")
 } else {
     $previous = Get-Content (Join-Path $hostRoot "host-manifest.json") -Raw | ConvertFrom-Json
     $revision = (& git rev-parse HEAD | Out-String).Trim()

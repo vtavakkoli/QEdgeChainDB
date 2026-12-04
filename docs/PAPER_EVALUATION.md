@@ -4,7 +4,7 @@ The original EdgeChainDB CloudCom 2026 paper reports 180 canonical runs, 499,950
 
 ## Windows / Docker Desktop
 
-Use an isolated, trusted Docker host with sufficient disk and CPU. The dynamic runner has Docker socket access. Do not run multiple campaigns concurrently. Stop unrelated workloads for stable measurements. From a clean checkout:
+Use an isolated, trusted Docker host with sufficient disk and CPU. The dynamic runner has Docker socket access. Do not run multiple campaigns concurrently. Stop unrelated workloads for stable measurements. Local tracked changes no longer block execution. The host manifest marks a modified checkout, and the built image ID is retained. For publication, prefer a clean checkout or independently preserve the exact modified source. From your checkout:
 
 ```powershell
 git pull origin main
