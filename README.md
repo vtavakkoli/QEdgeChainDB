@@ -14,6 +14,16 @@
 
 > Research prototype v0.1.0. Integration tests and security review are required. Post-quantum signatures do not make an entire system quantum-secure. The Docker Compose stack is for an isolated, trusted research lab only.
 
+## Paper-grade system experiments
+
+The [paper evaluation guide](docs/PAPER_EVALUATION.md) adds a strict reproduction of the original CloudCom 180-run design, a real multi-container pilot, an actual concurrent HTTP crash/restart and signed-batch study, source-oracle completeness checks and separate evidence paths. On Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/run_paper_validation.ps1 -Profile pilot -Campaign pilot01
+```
+
+Use the paper profile for the full campaign after the pilot; no historical EdgeChainDB result is represented as a QEdgeChainDB measurement.
+
 ## Reproducible research evaluation
 
 [Research protocol](docs/RESEARCH_PROTOCOL.md) · [Research validation workflow](https://github.com/vtavakkoli/QEdgeChainDB/actions/workflows/research.yml)

@@ -1,0 +1,59 @@
+param(
+    [ValidateSet("pilot", "paper", "extended")][string]$Profile = "pilot",
+    [string]$Campaign = "",
+    [int]$MaxRuns = 0,
+    [switch]$PlanOnly,
+    [switch]$SkipHttpStudy,
+    [switch]$SkipResearchStudies,
+    [switch]$SkipMatrix
+)
+$ErrorActionPreference = "Stop"
+Set-Location (Split-Path -Parent $PSScriptRoot)
+if (-not $Campaign) { $Campaign = "$Profile-" + (Get-Date -Format "yyyyMMdd-HHmmss") }
+if ($Campaign -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$') { throw "Invalid campaign identifier" }
+$root = "/app/result/paper/$Campaign"
+$matrixRoot = "/result/experiments/paper/$Campaign"
+$config = switch ($Profile) {
+    "pilot" {"paper-pilot.yaml"}
+    "paper" {"paper-reproduction.yaml"}
+    "extended" {"one-day-5-repetitions.yaml"}
+}
+function Invoke-Docker([string[]]$CommandArgs) {
+    & docker @CommandArgs
+    if ($LASTEXITCODE -ne 0) { throw "Docker command failed ($LASTEXITCODE): $($CommandArgs -join ' ')" }
+}
+Invoke-Docker @("compose","build","test","experiment")
+$hostRoot = Join-Path "result/paper" $Campaign
+New-Item -ItemType Directory -Force $hostRoot | Out-Null
+if (-not (Test-Path (Join-Path $hostRoot "host-manifest.json"))) {
+    $revision = (& git rev-parse HEAD | Out-String).Trim()
+    $dirty = (& git status --porcelain --untracked-files=no | Out-String).Trim()
+    if ($dirty) { throw "Tracked source changes: commit or restore them before the paper run" }
+    $image = (& docker image inspect qedgechaindb:0.1.0 --format '{{.Id}}' | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { throw "Cannot identify test image" }
+    @{commit=$revision;image_id=$image;profile=$Profile;campaign=$Campaign;date_utc=(Get-Date).ToUniversalTime().ToString("o");docker_version=(& docker version --format '{{.Server.Version}}' | Out-String).Trim();host_os=[System.Environment]::OSVersion.VersionString;logical_cpus=[System.Environment]::ProcessorCount} | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $hostRoot "host-manifest.json")
+} else {
+    $previous = Get-Content (Join-Path $hostRoot "host-manifest.json") -Raw | ConvertFrom-Json
+    $revision = (& git rev-parse HEAD | Out-String).Trim()
+    $image = (& docker image inspect qedgechaindb:0.1.0 --format '{{.Id}}' | Out-String).Trim()
+    if ($previous.commit -ne $revision -or $previous.image_id -ne $image -or $previous.profile -ne $Profile) { throw "Source/image/profile differs from the original campaign. Use a new Campaign name." }
+}
+$matrix = @("compose","--profile","experiment","run","--rm","--no-deps","experiment","python","-m","edgechaindb.experiments.runner","--config","/app/experiments/$config","--result-dir",$matrixRoot,"--resume","--report-every","1")
+if ($MaxRuns -gt 0) { $matrix += @("--max-runs","$MaxRuns") }
+if ($PlanOnly) { Invoke-Docker ($matrix + @("--dry-run")); return }
+$studyProfile = if ($Profile -eq "pilot") { "pilot" } else { "full" }
+$researchProfile = if ($Profile -eq "pilot") { "smoke" } else { "full" }
+$reps = if ($Profile -eq "pilot") { "2" } else { "10" }
+$testArgs = @("compose","run","--rm","--no-deps","test","python","-m")
+if (-not $SkipHttpStudy -and -not (Test-Path (Join-Path $hostRoot "http-study"))) {
+    Invoke-Docker ($testArgs + @("edgechaindb.benchmarks.paper_system","--profile",$studyProfile,"--out","$root/http-study"))
+}
+if (-not $SkipResearchStudies) {
+    if (-not (Test-Path (Join-Path $hostRoot "pq-study"))) { Invoke-Docker ($testArgs + @("edgechaindb.benchmarks.pq_research","--profile",$researchProfile,"--out","$root/pq-study")) }
+    if (-not (Test-Path (Join-Path $hostRoot "bft.json"))) { Invoke-Docker ($testArgs + @("edgechaindb.benchmarks.bft_faults","--repetitions",$reps,"--out","$root/bft.json")) }
+    if (-not (Test-Path (Join-Path $hostRoot "recovery.json"))) { Invoke-Docker ($testArgs + @("edgechaindb.benchmarks.security_recovery","--repetitions",$reps,"--out","$root/recovery.json")) }
+    if (-not (Test-Path (Join-Path $hostRoot "batching.json"))) { Invoke-Docker ($testArgs + @("edgechaindb.benchmarks.batching_policy","--repetitions",$reps,"--out","$root/batching.json")) }
+}
+if (-not $SkipMatrix) { Invoke-Docker $matrix }
+Write-Host "Evidence: result/paper/$Campaign"
+Write-Host "Docker matrix report: result/experiments/paper/$Campaign/report.html"
