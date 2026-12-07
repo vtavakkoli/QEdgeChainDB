@@ -493,6 +493,7 @@ class DynamicDockerExperiment:
                     "application_packet_drops": packet_drops,
                     "effective_packet_loss_modes": sorted({w.get("effective_packet_loss_mode","unknown") for w in worker_metrics}),
                     "netem_fallback_workers": sum(w.get("requested_packet_loss_mode")=="netem" and w.get("effective_packet_loss_mode")=="application" for w in worker_metrics),
+                    "netem_verified_workers": sum(w.get("effective_packet_loss_mode")=="netem" and "netem" in str(w.get("packet_loss_note")) for w in worker_metrics),
                     "campaign_wall_seconds": round(time.perf_counter()-wall_started,6),
                     "ledger_valid": bool(verify.get("valid")),
                     "quick_check": database_info.get("quick_check"),

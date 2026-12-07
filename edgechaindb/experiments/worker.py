@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import sqlite3
 import statistics
 import subprocess
@@ -196,7 +197,8 @@ def _configure_packet_loss(percent: float, mode: str) -> tuple[str, str | None]:
                    check=True,capture_output=True,text=True,timeout=10)
     observed = subprocess.run(["tc","qdisc","show","dev","eth0"],check=True,
                               capture_output=True,text=True,timeout=10).stdout.strip()
-    if "netem" not in observed or "loss" not in observed:
+    reported=re.search(r"\bloss(?:\s+random)?\s+([0-9.]+)%",observed)
+    if "netem" not in observed or not reported or not math.isclose(float(reported.group(1)),percent,abs_tol=.01):
         raise RuntimeError(f"requested netem not installed: {observed}")
     return "netem", observed
 
@@ -225,6 +227,9 @@ def _generator(
     try:
         batch: list[tuple[int, str, int, int]] = []
         for index in range(1, events + 1):
+            with lock:
+                if shared.error:
+                    break
             cpu_clock = getattr(time, "thread_time_ns", time.process_time_ns)
             cpu_started = cpu_clock()
             event = device.create_event(
@@ -513,6 +518,11 @@ def run_worker(
         "outbox_remaining": outbox.count(),
         "outbox_storage_bytes": outbox.size_bytes(),
     }
+    if effective_loss_mode=="netem":
+        try:
+            result["netem_final_stats"]=subprocess.run(["tc","-s","qdisc","show","dev","eth0"],check=True,capture_output=True,text=True,timeout=10).stdout.strip()
+        except Exception as exc:
+            result["netem_final_stats_error"]=str(exc)
     (state_dir / "metrics.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     log.info("experiment_worker_completed", **{key: value for key, value in result.items() if key not in {"latency"}})
     print(json.dumps(result, sort_keys=True), flush=True)

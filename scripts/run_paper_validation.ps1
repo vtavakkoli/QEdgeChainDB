@@ -76,5 +76,8 @@ if (-not $SkipMatrix) {
     if ($summary.coverage.failed_runs -gt 0) { throw "Matrix includes failed runs. Inspect the report; use -RerunFailed to retry and retain attempt history." }
     if ($MaxRuns -le 0 -and $summary.coverage.remaining_runs -gt 0) { throw "Incomplete matrix: inspect the report." }
 }
+if (-not $SkipHttpStudy -and (Test-Path (Join-Path $hostRoot "http-study/results.csv")) -and -not (Test-Path (Join-Path $hostRoot "statistics.json"))) {
+    Invoke-Docker ($testArgs + @("edgechaindb.benchmarks.statistics_report","--http","$root/http-study/results.csv","--out","$root/statistics.json"))
+}
 Write-Host "Evidence: result/paper/$Campaign"
 Write-Host "Docker matrix report: result/experiments/paper/$Campaign/report.html"

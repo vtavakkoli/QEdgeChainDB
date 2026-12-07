@@ -97,6 +97,7 @@ def flatten_result(result: dict[str, Any]) -> dict[str, Any]:
             "acceptance_errors": metrics.get("acceptance_errors"),
             "effective_packet_loss_modes": metrics.get("effective_packet_loss_modes"),
             "netem_fallback_workers": metrics.get("netem_fallback_workers"),
+            "netem_verified_workers": metrics.get("netem_verified_workers"),
             "campaign_wall_seconds": metrics.get("campaign_wall_seconds"),
             "delivery_and_finalization_seconds": metrics.get("delivery_and_finalization_seconds"),
             "enrollment_attempts": metrics.get("enrollment_attempts"),

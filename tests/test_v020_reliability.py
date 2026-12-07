@@ -31,6 +31,8 @@ def test_netem_readback_is_required(monkeypatch):
         worker._configure_packet_loss(5,"netem")
     monkeypatch.setattr(worker.subprocess,"run",lambda *a,**k:SimpleNamespace(stdout="qdisc netem 8001: root limit 1000 loss 5%"))
     assert worker._configure_packet_loss(5,"netem")[0]=="netem"
+    with pytest.raises(RuntimeError,match="not installed"):
+        worker._configure_packet_loss(1,"netem")
 
 def test_async_receipt_and_recover_exact_proposal(tmp_path,monkeypatch):
     monkeypatch.setenv("QEDGECHAIN_LAB_MODE","1")

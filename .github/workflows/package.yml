@@ -1,0 +1,63 @@
+name: Release package
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - pyproject.toml
+      - .github/workflows/package.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install build twine
+      - run: python -m build && python -m twine check dist/*
+      - name: Verify installed wheel
+        run: |
+          python -m pip install dist/*.whl
+          cd /tmp
+          python -c "import edgechaindb; assert edgechaindb.__version__ == '0.2.0'; from edgechaindb.crypto import KeyPair; k=KeyPair.generate(); assert len(k.sign(b'release-check')) == 3309"
+      - name: Check release distribution
+        run: |
+          python - <<'PY'
+          import tarfile, pathlib
+          p=next(pathlib.Path("dist").glob("*.tar.gz"))
+          with tarfile.open(p) as t:
+              names=t.getnames()
+              for required in ("experiments/regression-timeout.yaml","scripts/run_paper_validation.ps1","docs/V020_VALIDATION.md","CITATION.cff","LICENSE"):
+                  assert any(n.endswith("/"+required) for n in names), required
+              assert not any("/result/" in n for n in names)
+          PY
+          (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qedgechaindb-0.2.0-dist
+          path: dist/
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: qedgechaindb-0.2.0-dist
+          path: dist
+      - name: Publish versioned GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          if gh release view v0.2.0 >/dev/null 2>&1; then
+            echo "v0.2.0 already exists; refusing to overwrite immutable assets"
+            exit 0
+          fi
+          gh release create v0.2.0 dist/* --target "$GITHUB_SHA" --title "QEdgeChainDB 0.2.0 — research reliability release" --notes "Research release with bounded retries, asynchronous lab quorum finalization, interrupted proposal recovery, strict netem and targeted timeout regression profiles. Includes wheel, source distribution and SHA-256 checksums. Historical v0.1.0 results are separate; full target-host regression and strict network validation must be reported independently. Not a production security certification."
