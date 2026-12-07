@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — licensing
+
+- Distribute QEdgeChainDB under Apache License 2.0, retaining the original EdgeChainDB MIT notice and attribution. Package metadata records both applicable licenses. Previously archived releases are unchanged.
+
 ## 0.2.0 — research reliability release
 
 - Bound transient retries using per-device jitter; fail fast on permanent HTTP responses and retain enrollment across reconnects.

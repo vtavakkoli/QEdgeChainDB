@@ -51,4 +51,4 @@ Do not report vulnerabilities in a public issue. Follow [SECURITY.md](SECURITY.m
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the repository's MIT License.
+By contributing, you agree that your contributions will be licensed under the repository's Apache License 2.0. Preserve applicable third-party copyright and license notices, including the MIT notice for incorporated EdgeChainDB material. Clearly identify substantive modifications to third-party files.

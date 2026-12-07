@@ -14,7 +14,7 @@ authors:
     affiliation: University of Klagenfurt
 repository-code: "https://github.com/vtavakkoli/QEdgeChainDB"
 url: "https://github.com/vtavakkoli/QEdgeChainDB"
-license: MIT
+license: Apache-2.0
 version: 0.2.0
 keywords:
   - IoT

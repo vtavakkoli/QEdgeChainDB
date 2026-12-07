@@ -5,7 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/vtavakkoli/QEdgeChainDB)](https://github.com/vtavakkoli/QEdgeChainDB/releases/latest)
 [![CI](https://github.com/vtavakkoli/QEdgeChainDB/actions/workflows/ci.yml/badge.svg)](https://github.com/vtavakkoli/QEdgeChainDB/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![License](https://img.shields.io/github/license/vtavakkoli/QEdgeChainDB)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![ML-DSA-65](https://img.shields.io/badge/Signature-ML--DSA--65-006D77)](https://csrc.nist.gov/pubs/fips/204/final)
 [![SHA-384](https://img.shields.io/badge/Hash-SHA--384-006D77)](https://csrc.nist.gov/pubs/fips/180-4/upd1/final)
 [![Docker](https://img.shields.io/badge/Docker-lab-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
@@ -146,7 +146,7 @@ When citing the software, include the version and software DOI. Cite the origina
 
 ## Provenance and license
 
-Derived from [EdgeChainDB](https://github.com/vtavakkoli/EdgeChainDB) at upstream commit [37d5f64](https://github.com/vtavakkoli/EdgeChainDB/commit/37d5f64a3933cd8b3747923cb6f88f6aecb50b8f). Original attribution and MIT license are retained. The upstream paper and citation files document the baseline, not a published QEdgeChainDB evaluation. See [PAPER.md](PAPER.md), [CHANGELOG.md](CHANGELOG.md) and [SECURITY.md](SECURITY.md).
+Derived from [EdgeChainDB](https://github.com/vtavakkoli/EdgeChainDB) at upstream commit [37d5f64](https://github.com/vtavakkoli/EdgeChainDB/commit/37d5f64a3933cd8b3747923cb6f88f6aecb50b8f). QEdgeChainDB is distributed under the [Apache License 2.0](LICENSE). Incorporated EdgeChainDB material retains its original [MIT copyright and permission notice](LICENSES/MIT.txt); see [NOTICE](NOTICE) for attribution and modification history. Previously published releases remain subject to the licenses shipped with those releases. The upstream paper and citation files document the baseline, not a published QEdgeChainDB evaluation. See [PAPER.md](PAPER.md), [CHANGELOG.md](CHANGELOG.md) and [SECURITY.md](SECURITY.md).
 
 ## v0.2.0 targeted validation
 

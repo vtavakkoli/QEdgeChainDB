@@ -1,0 +1,17 @@
+QEdgeChainDB
+Copyright (c) 2026 Vahid Tavakkoli and QEdgeChainDB contributors
+
+This distribution is provided under the Apache License, Version 2.0.
+See LICENSE for the complete license text.
+
+QEdgeChainDB incorporates and modifies software from EdgeChainDB:
+https://github.com/vtavakkoli/EdgeChainDB
+Upstream revision: 37d5f64a3933cd8b3747923cb6f88f6aecb50b8f
+Copyright (c) 2026 Vahid Tavakkoli and EdgeChainDB contributors
+
+The original MIT copyright and permission notice is preserved in
+LICENSES/MIT.txt. The upstream material remains subject to that notice.
+Changes in this derivative project include post-quantum cryptography,
+security and persistence extensions, laboratory orchestration, benchmarking,
+and reliability improvements. The Git history records specific modifications.
+Third-party dependencies retain their respective licenses.
