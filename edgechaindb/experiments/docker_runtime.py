@@ -156,9 +156,15 @@ class DynamicDockerExperiment:
         finally:
             (self.result_root/"network-preflight.json").write_text(json.dumps(evidence,indent=2),encoding="utf-8")
             if worker is not None:
-                worker.remove(force=True,v=True)
+                try:
+                    worker.remove(force=True,v=True)
+                except DockerException as exc:
+                    log.warning("network_preflight_worker_cleanup_failed",error=str(exc))
             if network is not None:
-                network.remove()
+                try:
+                    network.remove()
+                except DockerException as exc:
+                    log.warning("network_preflight_cleanup_failed",error=str(exc))
 
     def _find_runner_container(self) -> Any | None:
         candidates = [os.getenv("HOSTNAME"), socket.gethostname()]

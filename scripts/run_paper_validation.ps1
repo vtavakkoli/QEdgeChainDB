@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("pilot", "paper", "extended", "targeted", "netem")][string]$Profile = "pilot",
+    [ValidateSet("pilot", "paper", "extended", "targeted", "netem", "iptables")][string]$Profile = "pilot",
     [string]$Campaign = "",
     [int]$MaxRuns = 0,
     [switch]$PlanOnly,
@@ -20,6 +20,7 @@ $config = switch ($Profile) {
     "extended" {"one-day-5-repetitions.yaml"}
     "targeted" {"regression-timeout.yaml"}
     "netem" {"regression-netem.yaml"}
+    "iptables" {"regression-iptables.yaml"}
 }
 function Invoke-Docker([string[]]$CommandArgs) {
     & docker @CommandArgs
@@ -45,7 +46,7 @@ $matrix = @("compose","--profile","experiment","run","--rm","--no-deps","experim
 if ($MaxRuns -gt 0) { $matrix += @("--max-runs","$MaxRuns") }
 if ($RerunFailed) { $matrix += @("--rerun-failed") }
 if ($PlanOnly) { Invoke-Docker ($matrix + @("--dry-run")); return }
-if ($Profile -in @("targeted","netem")) { $SkipHttpStudy=$true; $SkipResearchStudies=$true }
+if ($Profile -in @("targeted","netem","iptables")) { $SkipHttpStudy=$true; $SkipResearchStudies=$true }
 $studyProfile = if ($Profile -eq "pilot") { "pilot" } else { "full" }
 $researchProfile = if ($Profile -eq "pilot") { "smoke" } else { "full" }
 $reps = if ($Profile -eq "pilot") { "2" } else { "10" }

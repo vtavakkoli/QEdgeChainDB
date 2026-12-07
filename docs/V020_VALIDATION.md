@@ -25,6 +25,19 @@ powershell -ExecutionPolicy Bypass -File scripts/run_paper_validation.ps1 -Profi
 
 48 runs, 3 repetitions per factor combination; require actual netem readback in every nonzero-loss worker. If Docker Desktop's kernel lacks netem support, execute on a compatible Linux host; do not rename application results as network packet loss. Readback verifies configured qdisc, not exact realized packet-loss rate.
 
+## Docker Desktop network setup failures
+
+An exit status 2 from tc before device generation is an environment/setup failure, not a ledger failure. The runner now probes all selected nonzero rates in disposable internal-bridge worker containers using the same capabilities as the actual workload. It writes network-preflight.json before any case starts, including full stderr. If a probe fails, it aborts the campaign without creating misleading failed workload repetitions.
+
+If netem is unavailable, the separate iptables profile injects random outbound IPv4 packet drops through the Linux kernel's statistic match. It installs and verifies the rule in each worker namespace, then drops root privileges before generating telemetry. It does not need sch_netem, but requires Docker NET_ADMIN and the kernel's netfilter statistic support. No host firewall is changed. The profiles are distinct, and neither silently falls back.
+
+```powershell
+git pull origin main
+powershell -ExecutionPolicy Bypass -File scripts/run_paper_validation.ps1 -Profile iptables -Campaign v020-network-iptables
+```
+
+This runs the same 48-condition workload, including 12 fresh zero-loss controls, in a new directory. Report the backend as IPv4 iptables OUTPUT random packet dropping, not tc netem; the configured probabilities are verified, not exact measured packet loss. Keep the 36 historical netem setup failures separately. If both backends fail, use a Linux host with verified kernel support and rerun the controls there. Do not mix source/image/backend versions within a campaign or substitute application loss.
+
 ## Publication protocol
 
 Keep v0.1.0 results as historical evidence. Same-device EdgeChainDB data can be used as a historical comparator if hardware, workloads, runtime and configurations are documented as comparable. A same-device run alone does not establish a matched contemporary benchmark. No full v0.1.0 rerun is necessary to describe those historical findings. To make v0.2.0 performance claims, run affected workloads again, including relevant HTTP or Docker comparisons; the new async matrix changes the meaning of receipt latency. Preserve exact version and results, report every attempt including failures, medians and run-level intervals. Existing BFT reference, virtual batching, cryptography and security results do not prove the live gateway is distributed BFT or production-audited.

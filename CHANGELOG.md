@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased — licensing
+## Unreleased — network diagnostics and licensing
+
+- Capture the real network setup stderr, preflight each nonzero loss probability before starting a campaign, and add an explicit verified IPv4 iptables random-drop backend for hosts without netem. No fallback or relaxation of the ledger acceptance criteria.
 
 - Distribute QEdgeChainDB under Apache License 2.0, retaining the original EdgeChainDB MIT notice and attribution. Package metadata records both applicable licenses. Previously archived releases are unchanged.
 
