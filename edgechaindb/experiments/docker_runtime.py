@@ -305,7 +305,8 @@ class DynamicDockerExperiment:
             reconnect_deadline = case.outage_seconds + self.settings.reconnect_grace_seconds
             for index, event_count in enumerate(distribution, start=1):
                 worker_name = f"{prefix}-device-{index:03d}"
-                cap_add = ["NET_ADMIN"] if self.settings.packet_loss_mode == "netem" and case.packet_loss_percent > 0 else None
+                netem_setup = self.settings.packet_loss_mode == "netem" and case.packet_loss_percent > 0
+                cap_add = ["NET_ADMIN", "SETUID", "SETGID"] if netem_setup else None
                 worker = self.client.containers.run(
                     self.settings.image,
                     ["python", "-m", "edgechaindb.experiments.worker"],
@@ -314,6 +315,7 @@ class DynamicDockerExperiment:
                     network=network.name,
                     cap_drop=["ALL"],
                     cap_add=cap_add,
+                    user="0:0" if netem_setup else "1000:1000",
                     security_opt=["no-new-privileges:true"],
                     labels={"qedgechaindb.experiment": case.run_id, "qedgechaindb.role": "device", "qedgechaindb.device_index": str(index)},
                     environment={
@@ -324,7 +326,8 @@ class DynamicDockerExperiment:
                         "DEVICE_STATE_DIR": "/data",
                         "DEVICE_PACKET_LOSS_PERCENT": str(case.packet_loss_percent),
                         "DEVICE_PACKET_LOSS_MODE": self.settings.packet_loss_mode,
-                        "DEVICE_REQUEST_TIMEOUT": "5",
+                        "QEDGECHAIN_NETEM_SETUP_ROOT": "1" if netem_setup else "0",
+                        "DEVICE_REQUEST_TIMEOUT": str(self.settings.worker_request_timeout_seconds),
                         "DEVICE_RECONNECT_DEADLINE_SECONDS": str(reconnect_deadline),
                         "DEVICE_GENERATION_BATCH": str(self.settings.worker_generation_batch),
                         "DEVICE_MAX_LATENCY_SAMPLES": str(self.settings.max_latency_samples_per_device),
@@ -364,6 +367,13 @@ class DynamicDockerExperiment:
                 if active:
                     time.sleep(1)
             if active:
+                diagnostic = {"active_workers": sorted(active), "worker_count":len(workers)}
+                try:
+                    with httpx.Client(base_url=base_url,timeout=5) as client:
+                        diagnostic["gateway_health"] = client.get("/health").json()
+                except Exception as exc:
+                    diagnostic["health_error"] = str(exc)
+                (run_dir/"timeout-diagnostics.json").write_text(json.dumps(diagnostic,indent=2),encoding="utf-8")
                 raise TimeoutError(f"{len(active)} device workers exceeded {self.settings.run_timeout_seconds}s")
 
             workers_completed_at = time.perf_counter()
@@ -381,6 +391,7 @@ class DynamicDockerExperiment:
                 worker_metrics.append(metrics)
                 if status_code != 0 or metrics.get("status") != "PASS":
                     failed_workers.append(metrics)
+            (run_dir/"worker-metrics.json").write_text(json.dumps(worker_metrics,indent=2),encoding="utf-8")
             if failed_workers:
                 raise RuntimeError(f"{len(failed_workers)} workers failed: {failed_workers[:3]}")
 
@@ -466,6 +477,12 @@ class DynamicDockerExperiment:
                     "device_request_latency_ms_p50_median": round(statistics.median(latency_p50_values), 3) if latency_p50_values else None,
                     "device_request_latency_ms_p95_max": round(max(latency_p95_values), 3) if latency_p95_values else None,
                     "network_errors": network_errors,
+                    "enrollment_attempts": sum(int(w.get("enrollment_attempts",0)) for w in worker_metrics),
+                    "delivery_attempts": sum(int(w.get("delivery_attempts",0)) for w in worker_metrics),
+                    "retryable_http_errors": sum(int(w.get("retryable_http_errors",0)) for w in worker_metrics),
+                    "transport_errors": sum(int(w.get("transport_errors",0)) for w in worker_metrics),
+                    "retry_sleep_seconds": sum(float(w.get("retry_sleep_seconds",0)) for w in worker_metrics),
+                    "duplicate_deliveries": sum(int(w.get("duplicate_deliveries",0)) for w in worker_metrics),
                     "application_packet_drops": packet_drops,
                     "effective_packet_loss_modes": sorted({w.get("effective_packet_loss_mode","unknown") for w in worker_metrics}),
                     "netem_fallback_workers": sum(w.get("requested_packet_loss_mode")=="netem" and w.get("effective_packet_loss_mode")=="application" for w in worker_metrics),
