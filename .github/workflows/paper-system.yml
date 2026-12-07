@@ -55,7 +55,7 @@ jobs:
         run: docker compose --profile experiment run --rm --no-deps experiment python -m edgechaindb.experiments.runner --config /app/experiments/regression-iptables-ci.yaml --result-dir /result/experiments/ci-iptables --report-every 1
       - name: Upload paper evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: paper-system-evidence
           path: |

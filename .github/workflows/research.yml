@@ -48,7 +48,7 @@ jobs:
           python scripts/research_report.py --root result
       - name: Upload research evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: research-evidence
           path: |
