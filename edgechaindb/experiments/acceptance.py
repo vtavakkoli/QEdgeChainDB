@@ -1,7 +1,7 @@
 """Paper campaign acceptance oracle, separate from workload generation."""
 from ..ledger import EdgeChainLedger
 
-def check_campaign(case,workers,health,verify,database,blocks,devices,proofs):
+def check_campaign(case,workers,health,verify,database,blocks,devices,proofs,requested_loss_mode=None):
     errors=[]
     def require(ok,label):
         if not ok:errors.append(label)
@@ -27,8 +27,13 @@ def check_campaign(case,workers,health,verify,database,blocks,devices,proofs):
     proof_count=0;expected_proof_count=0
     for w in workers:
         name=w["device_id"];n=expected.get(name,-1)
-        if case.packet_loss_percent>0 and w.get("requested_packet_loss_mode")=="netem":
-            require(w.get("effective_packet_loss_mode")=="netem" and "netem" in str(w.get("packet_loss_note")),f"{name}: verified network-layer loss")
+        if case.packet_loss_percent>0:
+            mode=requested_loss_mode or w.get("requested_packet_loss_mode")
+            if mode in {"netem","iptables"}:
+                marker="netem" if mode=="netem" else "--probability"
+                require(w.get("requested_packet_loss_mode")==mode and w.get("effective_packet_loss_mode")==mode and marker in str(w.get("packet_loss_note")),f"{name}: verified {mode} network-layer loss")
+            elif mode=="application":
+                require(w.get("effective_packet_loss_mode")=="application",f"{name}: application fault injection")
         require(w.get("status")=="PASS" and w.get("exit_code")==0,f"{name}: worker status")
         require(w.get("events_target")==w.get("events_generated")==w.get("events_delivered")==n and w.get("outbox_remaining")==0,f"{name}: source completeness")
         d=by_device.get(name)

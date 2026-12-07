@@ -41,6 +41,18 @@ jobs:
       - name: Strict network-layer loss pilot
         if: steps.netem.outputs.supported == 'true'
         run: docker compose --profile experiment run --rm --no-deps experiment python -m edgechaindb.experiments.runner --config /app/experiments/regression-netem-ci.yaml --result-dir /result/experiments/ci-netem --report-every 1
+      - name: Probe IPv4 iptables random-drop support
+        id: iptables
+        run: |
+          if docker run --rm --user 0:0 --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID -e QEDGECHAIN_NETEM_SETUP_ROOT=1 qedgechaindb:0.2.0 python -m edgechaindb.experiments.network_probe iptables 5; then
+            echo "supported=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::IPv4 iptables random drop unavailable; no fallback"
+            echo "supported=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Strict IPv4 iptables network loss pilot
+        if: steps.iptables.outputs.supported == 'true'
+        run: docker compose --profile experiment run --rm --no-deps experiment python -m edgechaindb.experiments.runner --config /app/experiments/regression-iptables-ci.yaml --result-dir /result/experiments/ci-iptables --report-every 1
       - name: Upload paper evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -51,6 +63,7 @@ jobs:
             result/experiments/ci-paper-matrix
             result/experiments/ci-regression
             result/experiments/ci-netem
+            result/experiments/ci-iptables
           if-no-files-found: warn
       - name: Stop Compose
         if: always()

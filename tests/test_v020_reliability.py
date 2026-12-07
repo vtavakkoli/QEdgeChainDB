@@ -19,9 +19,9 @@ def test_backoff_bounded_and_permanent_errors():
 
 def test_netem_failure_is_not_application_fallback(monkeypatch):
     def fail(*args,**kwargs):
-        raise subprocess.CalledProcessError(2,args[0])
+        raise subprocess.CalledProcessError(2,args[0],stderr="Specified qdisc kind is unknown")
     monkeypatch.setattr(worker.subprocess,"run",fail)
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(worker.NetworkSetupError,match="Specified qdisc kind is unknown"):
         worker._configure_packet_loss(5,"netem")
     assert worker._configure_packet_loss(5,"application")==("application",None)
 
@@ -58,3 +58,44 @@ def test_async_receipt_and_recover_exact_proposal(tmp_path,monkeypatch):
         assert block["block_hash"]==proposed["block_hash"]
         assert block["signature_count"]==3
         assert c.get("/verify").json()["valid"]
+
+def test_iptables_is_explicit_and_verified(monkeypatch):
+    commands=[]
+    def command(cmd,**kwargs):
+        commands.append(cmd)
+        return SimpleNamespace(stdout="-P OUTPUT ACCEPT\n-A OUTPUT -o eth0 -m statistic --mode random --probability 0.0500000000 -j DROP" if "-S" in cmd else "")
+    monkeypatch.setattr(worker.subprocess,"run",command)
+    mode,observed=worker._configure_packet_loss(5,"iptables")
+    assert mode=="iptables" and "--probability" in observed
+    assert "-I" in commands[0] and "-C" in commands[1] and "-S" in commands[2]
+    with pytest.raises(worker.NetworkSetupError,match="not installed"):
+        worker._configure_packet_loss(1,"iptables")
+    with pytest.raises(ValueError,match="explicit"):
+        worker._configure_packet_loss(5,"none")
+
+def test_network_preflight_stops_before_workloads_and_records_error(tmp_path):
+    import json
+    from edgechaindb.experiments.docker_runtime import DynamicDockerExperiment
+    from edgechaindb.experiments.model import ExecutionSettings
+    removed=[]
+    network=SimpleNamespace(name="probe-net",remove=lambda:removed.append("network"))
+    class Container:
+        def wait(self,**kwargs): return {"StatusCode":1}
+        def logs(self,**kwargs): return b"tc: Specified qdisc kind is unknown"
+        def remove(self,**kwargs): removed.append("worker")
+    runtime=object.__new__(DynamicDockerExperiment)
+    runtime.settings=ExecutionSettings(packet_loss_mode="netem")
+    runtime.result_root=tmp_path
+    calls=[]
+    def run(*args,**kwargs):
+        calls.append(kwargs)
+        return Container()
+    runtime.client=SimpleNamespace(networks=SimpleNamespace(create=lambda *a,**k:network),
+                                   containers=SimpleNamespace(run=run))
+    with pytest.raises(RuntimeError,match="Specified qdisc kind is unknown"):
+        runtime.preflight_network([SimpleNamespace(packet_loss_percent=1),SimpleNamespace(packet_loss_percent=5)])
+    evidence=json.loads((tmp_path/"network-preflight.json").read_text())
+    assert evidence["status"]=="FAIL" and len(evidence["probes"])==1
+    assert "Specified qdisc kind is unknown" in evidence["probes"][0]["output"]
+    assert calls[0]["network"]=="probe-net" and calls[0]["cap_add"]==["NET_ADMIN","SETUID","SETGID"]
+    assert removed==["worker","network"]

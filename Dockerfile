@@ -2,7 +2,7 @@ FROM python:3.12-slim
 
 # Lab deployments must opt in explicitly; never enable insecure mode here.
 
-RUN apt-get update && apt-get install -y --no-install-recommends iproute2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 iptables && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -10,6 +10,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 COPY pyproject.toml README.md Dockerfile ./
+COPY LICENSE NOTICE ./
+COPY LICENSES ./LICENSES
 COPY edgechaindb ./edgechaindb
 COPY tests ./tests
 COPY experiments ./experiments
