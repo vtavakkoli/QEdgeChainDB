@@ -7,7 +7,7 @@ from edgechaindb.experiments.report import write_result_artifacts
 def test_one_day_config_is_packaged_and_loadable():
     plan = load_plan(Path("experiments/one-day.yaml"))
     assert plan.runs == 180
-    assert plan.execution.image == "qedgechaindb:0.1.0"
+    assert plan.execution.image == "qedgechaindb:0.2.0"
 
 
 def test_empty_campaign_creates_comprehensive_report_immediately(tmp_path):
