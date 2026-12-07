@@ -122,7 +122,7 @@ def create_app(
 
     app = FastAPI(
         title="QEdgeChainDB",
-        version="0.1.0",
+        version="0.2.0",
         description=(
             "Edge-first, signed and quorum-finalized IoT telemetry ledger with a "
             "development cluster monitor. Administrative endpoints require strong "
@@ -166,6 +166,8 @@ def create_app(
         # A crash can persist a proposal before all local signatures arrive.
         # Resume the same proposal, never create a competing block at its height.
         if existing is not None and not pinned_members and os.getenv("QEDGECHAIN_LAB_MODE")=="1":
+            if not ledger.verify_all()["valid"]:
+                raise RuntimeError("interrupted proposal or ledger failed verification")
             result={"height":existing["height"],"block_hash":existing["block_hash"].hex(),"event_count":existing["event_count"],"merkle_root":existing["merkle_root"].hex(),"status":existing["status"]}
         else:
             result = ledger.propose_block(

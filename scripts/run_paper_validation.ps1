@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("pilot", "paper", "extended")][string]$Profile = "pilot",
+    [ValidateSet("pilot", "paper", "extended", "targeted", "netem")][string]$Profile = "pilot",
     [string]$Campaign = "",
     [int]$MaxRuns = 0,
     [switch]$PlanOnly,
@@ -18,6 +18,8 @@ $config = switch ($Profile) {
     "pilot" {"paper-pilot.yaml"}
     "paper" {"paper-reproduction.yaml"}
     "extended" {"one-day-5-repetitions.yaml"}
+    "targeted" {"regression-timeout.yaml"}
+    "netem" {"regression-netem.yaml"}
 }
 function Invoke-Docker([string[]]$CommandArgs) {
     & docker @CommandArgs
@@ -30,19 +32,20 @@ if (-not (Test-Path (Join-Path $hostRoot "host-manifest.json"))) {
     $revision = (& git rev-parse HEAD | Out-String).Trim()
     $dirty = (& git status --porcelain --untracked-files=no | Out-String).Trim()
     if ($dirty) { Write-Warning "Local tracked changes detected. Continuing; the manifest marks this run as a modified checkout." }
-    $image = (& docker image inspect qedgechaindb:0.1.0 --format '{{.Id}}' | Out-String).Trim()
+    $image = (& docker image inspect qedgechaindb:0.2.0 --format '{{.Id}}' | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Cannot identify test image" }
     @{commit=$revision;working_tree_modified=[bool]$dirty;image_id=$image;profile=$Profile;campaign=$Campaign;date_utc=(Get-Date).ToUniversalTime().ToString("o");docker_version=(& docker version --format '{{.Server.Version}}' | Out-String).Trim();host_os=[System.Environment]::OSVersion.VersionString;logical_cpus=[System.Environment]::ProcessorCount} | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $hostRoot "host-manifest.json")
 } else {
     $previous = Get-Content (Join-Path $hostRoot "host-manifest.json") -Raw | ConvertFrom-Json
     $revision = (& git rev-parse HEAD | Out-String).Trim()
-    $image = (& docker image inspect qedgechaindb:0.1.0 --format '{{.Id}}' | Out-String).Trim()
+    $image = (& docker image inspect qedgechaindb:0.2.0 --format '{{.Id}}' | Out-String).Trim()
     if ($previous.commit -ne $revision -or $previous.image_id -ne $image -or $previous.profile -ne $Profile) { throw "Source/image/profile differs from the original campaign. Use a new Campaign name." }
 }
 $matrix = @("compose","--profile","experiment","run","--rm","--no-deps","experiment","python","-m","edgechaindb.experiments.runner","--config","/app/experiments/$config","--result-dir",$matrixRoot,"--resume","--report-every","1")
 if ($MaxRuns -gt 0) { $matrix += @("--max-runs","$MaxRuns") }
 if ($RerunFailed) { $matrix += @("--rerun-failed") }
 if ($PlanOnly) { Invoke-Docker ($matrix + @("--dry-run")); return }
+if ($Profile -in @("targeted","netem")) { $SkipHttpStudy=$true; $SkipResearchStudies=$true }
 $studyProfile = if ($Profile -eq "pilot") { "pilot" } else { "full" }
 $researchProfile = if ($Profile -eq "pilot") { "smoke" } else { "full" }
 $reps = if ($Profile -eq "pilot") { "2" } else { "10" }
