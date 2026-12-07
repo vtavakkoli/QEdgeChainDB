@@ -186,21 +186,51 @@ def retryable_status(status: int) -> bool:
     return status in {408, 425, 429, 500, 502, 503, 504}
 
 
+class NetworkSetupError(RuntimeError):
+    """Network fault injection could not be established; never silently fallback."""
+
+
+def _network_command(command: list[str]) -> str:
+    try:
+        return subprocess.run(command,check=True,capture_output=True,text=True,timeout=15).stdout.strip()
+    except subprocess.CalledProcessError as exc:
+        raise NetworkSetupError(
+            f"{' '.join(command)}: exit={exc.returncode}; stderr={exc.stderr or ''}; stdout={exc.stdout or ''}"
+        ) from exc
+    except (OSError,subprocess.TimeoutExpired) as exc:
+        raise NetworkSetupError(f"{' '.join(command)}: {type(exc).__name__}: {exc}") from exc
+
+
 def _configure_packet_loss(percent: float, mode: str) -> tuple[str, str | None]:
-    if percent <= 0 or mode == "none":
+    if not math.isfinite(percent) or not 0 <= percent <= 100:
+        raise ValueError("packet loss must be between 0 and 100 percent")
+    if percent == 0:
         return "none", None
+    if mode == "none":
+        raise ValueError("nonzero packet loss requires an explicit injection backend")
     if mode == "application":
         return "application", None
-    if mode != "netem":
-        raise ValueError("unknown packet loss mode")
-    subprocess.run(["tc","qdisc","replace","dev","eth0","root","netem","loss",f"{percent}%"],
-                   check=True,capture_output=True,text=True,timeout=10)
-    observed = subprocess.run(["tc","qdisc","show","dev","eth0"],check=True,
-                              capture_output=True,text=True,timeout=10).stdout.strip()
-    reported=re.search(r"\bloss(?:\s+random)?\s+([0-9.]+)%",observed)
-    if "netem" not in observed or not reported or not math.isclose(float(reported.group(1)),percent,abs_tol=.01):
-        raise RuntimeError(f"requested netem not installed: {observed}")
-    return "netem", observed
+    if mode == "netem":
+        _network_command(["tc","qdisc","replace","dev","eth0","root","netem","loss",f"{percent:g}%"])
+        observed = _network_command(["tc","qdisc","show","dev","eth0"])
+        reported=re.search(r"\bloss(?:\s+random)?\s+([0-9.]+)%",observed)
+        if "netem" not in observed or not reported or not math.isclose(float(reported.group(1)),percent,abs_tol=.01):
+            raise NetworkSetupError(f"requested netem not installed: {observed}")
+        return "netem", observed
+    if mode == "iptables":
+        # Actual IPv4 packets leaving the isolated worker namespace are dropped
+        # randomly. This is a separate backend, not an equivalent netem result.
+        # Each worker has a fresh namespace; use a unique chain-free OUTPUT rule.
+        rule=["OUTPUT","-o","eth0","-m","statistic","--mode","random",
+              "--probability",f"{percent/100:.10f}","-j","DROP"]
+        _network_command(["iptables","-w","5","-I",*rule])
+        _network_command(["iptables","-w","5","-C",*rule])
+        observed=_network_command(["iptables","-w","5","-S","OUTPUT"])
+        reported=re.search(r"--probability\s+([0-9.]+)",observed)
+        if not reported or "-j DROP" not in observed or not math.isclose(float(reported.group(1)),percent/100,abs_tol=1e-8):
+            raise NetworkSetupError(f"requested iptables random drop rule not installed: {observed}")
+        return "iptables", observed
+    raise ValueError("unknown packet loss mode")
 
 
 def _drop_netem_setup_privileges() -> None:
@@ -536,7 +566,7 @@ def main() -> None:
     parser.add_argument("--events", type=int, default=int(os.getenv("DEVICE_EVENTS", "1000")))
     parser.add_argument("--state-dir", default=os.getenv("DEVICE_STATE_DIR", "/data"))
     parser.add_argument("--packet-loss-percent", type=float, default=float(os.getenv("DEVICE_PACKET_LOSS_PERCENT", "0")))
-    parser.add_argument("--packet-loss-mode", choices=("netem", "application", "none"), default=os.getenv("DEVICE_PACKET_LOSS_MODE", "netem"))
+    parser.add_argument("--packet-loss-mode", choices=("netem", "iptables", "application", "none"), default=os.getenv("DEVICE_PACKET_LOSS_MODE", "netem"))
     parser.add_argument("--request-timeout", type=float, default=float(os.getenv("DEVICE_REQUEST_TIMEOUT", "5")))
     parser.add_argument(
         "--stall-timeout-seconds",
@@ -574,7 +604,7 @@ def main() -> None:
         if result["status"] != "PASS":
             raise SystemExit(1)
     except Exception as exc:
-        failure = {"status": "FAIL", "device_id": args.device_id, "error": f"{type(exc).__name__}: {exc}"}
+        failure = {"status": "FAIL", "device_id": args.device_id, "error": f"{type(exc).__name__}: {exc}", "failure_phase": "network_setup" if isinstance(exc,NetworkSetupError) else "worker", "requested_packet_loss_mode":args.packet_loss_mode,"packet_loss_percent":args.packet_loss_percent}
         Path(args.state_dir).mkdir(parents=True, exist_ok=True)
         (Path(args.state_dir) / "metrics.json").write_text(json.dumps(failure, indent=2), encoding="utf-8")
         log.error("experiment_worker_failed", **failure, exc_info=True)

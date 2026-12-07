@@ -98,6 +98,7 @@ def flatten_result(result: dict[str, Any]) -> dict[str, Any]:
             "effective_packet_loss_modes": metrics.get("effective_packet_loss_modes"),
             "netem_fallback_workers": metrics.get("netem_fallback_workers"),
             "netem_verified_workers": metrics.get("netem_verified_workers"),
+            "iptables_verified_workers": metrics.get("iptables_verified_workers"),
             "campaign_wall_seconds": metrics.get("campaign_wall_seconds"),
             "delivery_and_finalization_seconds": metrics.get("delivery_and_finalization_seconds"),
             "enrollment_attempts": metrics.get("enrollment_attempts"),
@@ -432,7 +433,7 @@ def _render_results_html(summary: dict[str, Any], rows: list[dict[str, Any]]) ->
 <section class="chart-grid card"><div>{device_chart}</div><div>{block_chart}</div><div>{loss_chart}</div></section>
 {''.join(group_sections)}
 <section class=card><h2>Failures and anomalies</h2><div class=scroll><table><thead><tr><th>Run</th><th>Error</th></tr></thead><tbody>{failure_rows}</tbody></table></div></section>
-<section class="card warning"><h2>Interpretation boundaries</h2><ul><li>netem is the preferred packet-loss mechanism. Every worker records when it falls back to deterministic application-level dropping.</li><li>Signing energy is an estimate unless the dedicated RAPL benchmark reports hardware energy.</li><li>Confidence intervals describe repetition variability on the tested host; they do not establish portability to other hardware.</li><li>Quorum tests measure threshold-signature behavior, not a complete asynchronous BFT consensus protocol.</li></ul></section>
+<section class="card warning"><h2>Interpretation boundaries</h2><ul><li>Network-layer netem and IPv4 iptables OUTPUT random drops are separate backends; application loss is not network-layer loss. Setup failures are not silently replaced.</li><li>Signing energy is an estimate unless the dedicated RAPL benchmark reports hardware energy.</li><li>Confidence intervals describe repetition variability on the tested host; they do not establish portability to other hardware.</li><li>Quorum tests measure threshold-signature behavior, not a complete asynchronous BFT consensus protocol.</li></ul></section>
 </main></body></html>"""
 
 

@@ -205,6 +205,7 @@ def _run_campaign(args: argparse.Namespace, plan: Any, result_dir: Path) -> None
     fatal_error: str | None = None
     try:
         runtime = DynamicDockerExperiment(plan.execution, result_dir)
+        runtime.preflight_network(to_run)
         _write_progress(
             result_dir / "progress.json",
             status="running",

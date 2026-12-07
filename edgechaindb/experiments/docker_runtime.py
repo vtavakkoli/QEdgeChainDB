@@ -12,6 +12,7 @@ import statistics
 import tarfile
 import threading
 import time
+import uuid
 from typing import Any
 
 import docker
@@ -120,6 +121,44 @@ class DynamicDockerExperiment:
         self.client = docker.from_env()
         self.client.ping()
         self.runner_container = self._find_runner_container()
+
+    def preflight_network(self, cases) -> None:
+        """Test the actual worker privileges and internal bridge before workload."""
+        mode=self.settings.packet_loss_mode
+        rates=sorted({case.packet_loss_percent for case in cases if case.packet_loss_percent>0})
+        if mode not in {"netem","iptables"} or not rates:
+            return
+        evidence={"backend":mode,"rates":rates,"status":"FAIL","probes":[]}
+        network=None
+        worker=None
+        try:
+            network=self.client.networks.create("qedge-preflight-"+uuid.uuid4().hex[:12],driver="bridge",internal=True)
+            for rate in rates:
+                # The diagnostic process uses precisely the same namespace and
+                # capabilities as a real network-loss worker. No host privileges.
+                worker=self.client.containers.run(
+                    self.settings.image,["python","-m","edgechaindb.experiments.network_probe",mode,str(rate)],
+                    detach=True,network=network.name,user="0:0",cap_drop=["ALL"],
+                    cap_add=["NET_ADMIN","SETUID","SETGID"],
+                    security_opt=["no-new-privileges:true"],
+                    environment={"QEDGECHAIN_NETEM_SETUP_ROOT":"1"})
+                outcome=worker.wait(timeout=90)
+                output=_container_logs(worker,tail=100)
+                evidence["probes"].append({"rate":rate,"exit_code":outcome["StatusCode"],"output":output})
+                worker.remove(force=True,v=True)
+                worker=None
+                if outcome["StatusCode"]!=0:
+                    raise RuntimeError(f"{mode} preflight failed at {rate:g}%: {output}")
+            evidence["status"]="PASS"
+        except Exception as exc:
+            evidence["error"]=str(exc)
+            raise
+        finally:
+            (self.result_root/"network-preflight.json").write_text(json.dumps(evidence,indent=2),encoding="utf-8")
+            if worker is not None:
+                worker.remove(force=True,v=True)
+            if network is not None:
+                network.remove()
 
     def _find_runner_container(self) -> Any | None:
         candidates = [os.getenv("HOSTNAME"), socket.gethostname()]
@@ -306,7 +345,7 @@ class DynamicDockerExperiment:
             reconnect_deadline = case.outage_seconds + self.settings.reconnect_grace_seconds
             for index, event_count in enumerate(distribution, start=1):
                 worker_name = f"{prefix}-device-{index:03d}"
-                netem_setup = self.settings.packet_loss_mode == "netem" and case.packet_loss_percent > 0
+                netem_setup = self.settings.packet_loss_mode in {"netem","iptables"} and case.packet_loss_percent > 0
                 cap_add = ["NET_ADMIN", "SETUID", "SETGID"] if netem_setup else None
                 worker = self.client.containers.run(
                     self.settings.image,
@@ -430,7 +469,7 @@ class DynamicDockerExperiment:
                     for digest in item.get("source_samples",{}).values():
                         response=client.get(f"/proofs/{digest}")
                         proofs[digest]=response.json() if response.status_code==200 else {}
-                acceptance=check_campaign(case,worker_metrics,final_health,verify,database_info,blocks,devices,proofs)
+                acceptance=check_campaign(case,worker_metrics,final_health,verify,database_info,blocks,devices,proofs,requested_loss_mode=self.settings.packet_loss_mode)
                 (run_dir/"acceptance.json").write_text(json.dumps({"acceptance":acceptance,"devices":devices,"proofs":proofs},indent=2),encoding="utf-8")
 
             elapsed = workers_completed_at - workers_started_at
@@ -494,6 +533,7 @@ class DynamicDockerExperiment:
                     "effective_packet_loss_modes": sorted({w.get("effective_packet_loss_mode","unknown") for w in worker_metrics}),
                     "netem_fallback_workers": sum(w.get("requested_packet_loss_mode")=="netem" and w.get("effective_packet_loss_mode")=="application" for w in worker_metrics),
                     "netem_verified_workers": sum(w.get("effective_packet_loss_mode")=="netem" and "netem" in str(w.get("packet_loss_note")) for w in worker_metrics),
+                    "iptables_verified_workers": sum(w.get("effective_packet_loss_mode")=="iptables" and "--probability" in str(w.get("packet_loss_note")) for w in worker_metrics),
                     "campaign_wall_seconds": round(time.perf_counter()-wall_started,6),
                     "ledger_valid": bool(verify.get("valid")),
                     "quick_check": database_info.get("quick_check"),
@@ -507,7 +547,7 @@ class DynamicDockerExperiment:
                 },
                 "workers": worker_metrics,
                 "notes": [
-                    "Packet loss uses verified Linux tc netem or explicitly configured application-level fault injection; setup failure never silently falls back.",
+                    "Packet loss uses the explicitly selected backend: verified netem, verified IPv4 iptables OUTPUT random dropping, or application injection. No silent fallback.",
                     "Signing energy in worker metrics is a CPU-time estimate; hardware-energy claims require the dedicated RAPL benchmark on supported hardware.",
                 ],
             }

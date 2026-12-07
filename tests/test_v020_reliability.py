@@ -19,9 +19,9 @@ def test_backoff_bounded_and_permanent_errors():
 
 def test_netem_failure_is_not_application_fallback(monkeypatch):
     def fail(*args,**kwargs):
-        raise subprocess.CalledProcessError(2,args[0])
+        raise subprocess.CalledProcessError(2,args[0],stderr="Specified qdisc kind is unknown")
     monkeypatch.setattr(worker.subprocess,"run",fail)
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(worker.NetworkSetupError,match="Specified qdisc kind is unknown"):
         worker._configure_packet_loss(5,"netem")
     assert worker._configure_packet_loss(5,"application")==("application",None)
 
@@ -58,3 +58,17 @@ def test_async_receipt_and_recover_exact_proposal(tmp_path,monkeypatch):
         assert block["block_hash"]==proposed["block_hash"]
         assert block["signature_count"]==3
         assert c.get("/verify").json()["valid"]
+
+def test_iptables_is_explicit_and_verified(monkeypatch):
+    commands=[]
+    def command(cmd,**kwargs):
+        commands.append(cmd)
+        return SimpleNamespace(stdout="-P OUTPUT ACCEPT\n-A OUTPUT -o eth0 -m statistic --mode random --probability 0.0500000000 -j DROP" if "-S" in cmd else "")
+    monkeypatch.setattr(worker.subprocess,"run",command)
+    mode,observed=worker._configure_packet_loss(5,"iptables")
+    assert mode=="iptables" and "--probability" in observed
+    assert "-I" in commands[0] and "-C" in commands[1] and "-S" in commands[2]
+    with pytest.raises(worker.NetworkSetupError,match="not installed"):
+        worker._configure_packet_loss(1,"iptables")
+    with pytest.raises(ValueError,match="explicit"):
+        worker._configure_packet_loss(5,"none")

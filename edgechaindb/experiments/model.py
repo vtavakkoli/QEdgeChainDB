@@ -141,8 +141,10 @@ class ExperimentPlan:
             value.validate()
         if self.execution.worker_request_timeout_seconds <= 0:
             raise ValueError("worker request timeout must be positive")
-        if self.execution.packet_loss_mode not in {"netem", "application", "none"}:
-            raise ValueError("packet_loss_mode must be netem, application, or none")
+        if self.execution.packet_loss_mode not in {"netem", "iptables", "application", "none"}:
+            raise ValueError("packet_loss_mode must be netem, iptables, application, or none")
+        if self.execution.packet_loss_mode == "none" and any(self.packet_loss_percent):
+            raise ValueError("nonzero packet loss requires an injection backend")
         if self.design.type not in {"full_factorial", "balanced_screening"}:
             raise ValueError("design.type must be full_factorial or balanced_screening")
         if self.design.target_runtime_hours is not None and self.design.target_runtime_hours <= 0:
