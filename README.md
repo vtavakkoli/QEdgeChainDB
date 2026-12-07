@@ -1,6 +1,8 @@
 # QEdgeChainDB
 ### Post-Quantum Secure Edge Blockchain Database
 
+[![DOI](https://zenodo.org/badge/github/1481962324.svg)](https://doi.org/10.5281/zenodo.24928298)
+[![Release](https://img.shields.io/github/v/release/vtavakkoli/QEdgeChainDB)](https://github.com/vtavakkoli/QEdgeChainDB/releases/latest)
 [![CI](https://github.com/vtavakkoli/QEdgeChainDB/actions/workflows/ci.yml/badge.svg)](https://github.com/vtavakkoli/QEdgeChainDB/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License](https://img.shields.io/github/license/vtavakkoli/QEdgeChainDB)](LICENSE)
@@ -131,6 +133,16 @@ Existing benchmark harnesses and experiment matrices were ported from upstream. 
 ## Keywords
 
 Post-quantum cryptography · Quantum-resistant blockchain · Edge computing · IoT security · Distributed ledger · ML-DSA · ML-KEM · Merkle trees · Tamper-evident storage · Zero trust · Cryptographic agility · Byzantine fault tolerance · Secure telemetry · Quantum security · Offline-first systems
+
+## Software citation and archival DOI
+
+QEdgeChainDB v0.2.0 is available as a versioned research software release.
+
+- **Software DOI:** [10.5281/zenodo.24928299](https://doi.org/10.5281/zenodo.24928299)
+- **Zenodo repository archive (DOI badge target):** [10.5281/zenodo.24928298](https://doi.org/10.5281/zenodo.24928298)
+- **Release:** [QEdgeChainDB v0.2.0](https://github.com/vtavakkoli/QEdgeChainDB/releases/tag/v0.2.0)
+
+When citing the software, include the version and software DOI. Cite the original EdgeChainDB CloudCom paper separately for the classical baseline; see [PAPER.md](PAPER.md).
 
 ## Provenance and license
 
