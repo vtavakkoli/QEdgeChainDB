@@ -483,6 +483,7 @@ class DynamicDockerExperiment:
                     "device_request_latency_ms_p95_max": round(max(latency_p95_values), 3) if latency_p95_values else None,
                     "network_errors": network_errors,
                     "delivery_and_finalization_seconds": round(finalized_at-(gateway_restarted_at or workers_started_at),6),
+                    "finalized_events_per_second": round(delivered/(finalized_at-(gateway_restarted_at or workers_started_at)),3),
                     "enrollment_attempts": sum(int(w.get("enrollment_attempts",0)) for w in worker_metrics),
                     "delivery_attempts": sum(int(w.get("delivery_attempts",0)) for w in worker_metrics),
                     "retryable_http_errors": sum(int(w.get("retryable_http_errors",0)) for w in worker_metrics),
@@ -505,7 +506,7 @@ class DynamicDockerExperiment:
                 },
                 "workers": worker_metrics,
                 "notes": [
-                    "Packet loss uses Linux tc netem when available; each worker records an explicit application-level fallback if NET_ADMIN or tc is unavailable.",
+                    "Packet loss uses verified Linux tc netem or explicitly configured application-level fault injection; setup failure never silently falls back.",
                     "Signing energy in worker metrics is a CPU-time estimate; hardware-energy claims require the dedicated RAPL benchmark on supported hardware.",
                 ],
             }

@@ -14,6 +14,8 @@ from .model import ExperimentPlan
 
 METRICS = (
     "gateway_ingest_events_per_second",
+    "finalized_events_per_second",
+    "delivery_and_finalization_seconds",
     "end_to_end_events_per_second",
     "finalization_latency_ms_p50",
     "finalization_latency_ms_p95",

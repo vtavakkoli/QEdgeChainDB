@@ -26,6 +26,21 @@ jobs:
       - name: Actual multi-container gateway/device matrix
         run: |
           docker compose --profile experiment run --rm --no-deps experiment python -m edgechaindb.experiments.runner --config /app/experiments/paper-pilot.yaml --result-dir /result/experiments/ci-paper-matrix --report-every 1
+      - name: Concurrent single-event quorum regression
+        run: docker compose --profile experiment run --rm --no-deps experiment python -m edgechaindb.experiments.runner --config /app/experiments/regression-ci.yaml --result-dir /result/experiments/ci-regression --report-every 1
+      - name: Probe actual Linux netem support
+        id: netem
+        run: |
+          sudo modprobe sch_netem || true
+          if docker run --rm --user 0:0 --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID -e QEDGECHAIN_NETEM_SETUP_ROOT=1 qedgechaindb:0.2.0 python -c 'from edgechaindb.experiments.worker import _configure_packet_loss,_drop_netem_setup_privileges; print(_configure_packet_loss(5,"netem")); _drop_netem_setup_privileges()'; then
+            echo "supported=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Linux netem unavailable on this runner; strict network test not executed (no fallback)"
+            echo "supported=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Strict network-layer loss pilot
+        if: steps.netem.outputs.supported == 'true'
+        run: docker compose --profile experiment run --rm --no-deps experiment python -m edgechaindb.experiments.runner --config /app/experiments/regression-netem-ci.yaml --result-dir /result/experiments/ci-netem --report-every 1
       - name: Upload paper evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -34,6 +49,8 @@ jobs:
           path: |
             result/ci-paper-http
             result/experiments/ci-paper-matrix
+            result/experiments/ci-regression
+            result/experiments/ci-netem
           if-no-files-found: warn
       - name: Stop Compose
         if: always()

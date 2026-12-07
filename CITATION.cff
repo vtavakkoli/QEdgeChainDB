@@ -1,6 +1,6 @@
 cff-version: 1.2.0
-message: "If you use EdgeChainDB in research, please cite the IEEE CloudCom 2026 paper below."
-title: "EdgeChainDB (upstream research baseline)"
+message: "Cite QEdgeChainDB software by version and acknowledge the original EdgeChainDB paper below."
+title: "QEdgeChainDB: Post-Quantum Secure Edge Blockchain Database for IoT telemetry"
 type: software
 authors:
   - family-names: Mohsenzadegan
@@ -12,11 +12,10 @@ authors:
   - family-names: Kyamakya
     given-names: Kyandoghere
     affiliation: University of Klagenfurt
-repository-code: "https://github.com/vtavakkoli/EdgeChainDB"
-url: "https://github.com/vtavakkoli/EdgeChainDB"
+repository-code: "https://github.com/vtavakkoli/QEdgeChainDB"
+url: "https://github.com/vtavakkoli/QEdgeChainDB"
 license: MIT
-version: 0.8.3
-date-released: 2026-07-21
+version: 0.2.0
 keywords:
   - IoT
   - edge computing

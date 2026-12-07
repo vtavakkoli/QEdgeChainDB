@@ -12,7 +12,7 @@
 
 **QEdgeChainDB** is an edge-first, tamper-evident IoT telemetry ledger designed to resist future quantum attacks on digital signatures. It extends [EdgeChainDB](https://github.com/vtavakkoli/EdgeChainDB) with NIST-standardized ML-DSA-65 signatures, SHA-384 commitments, a versioned protocol, protected key files and an authenticated API boundary.
 
-> Research prototype v0.1.0. Integration tests and security review are required. Post-quantum signatures do not make an entire system quantum-secure. The Docker Compose stack is for an isolated, trusted research lab only.
+> Research release v0.2.0. Integration tests and security review are required. Post-quantum signatures do not make an entire system quantum-secure. The Docker Compose stack is for an isolated, trusted research lab only.
 
 ## Paper-grade system experiments
 
@@ -135,3 +135,7 @@ Post-quantum cryptography · Quantum-resistant blockchain · Edge computing · I
 ## Provenance and license
 
 Derived from [EdgeChainDB](https://github.com/vtavakkoli/EdgeChainDB) at upstream commit [37d5f64](https://github.com/vtavakkoli/EdgeChainDB/commit/37d5f64a3933cd8b3747923cb6f88f6aecb50b8f). Original attribution and MIT license are retained. The upstream paper and citation files document the baseline, not a published QEdgeChainDB evaluation. See [PAPER.md](PAPER.md), [CHANGELOG.md](CHANGELOG.md) and [SECURITY.md](SECURITY.md).
+
+## v0.2.0 targeted validation
+
+The release separates laboratory ingestion from quorum finalization, preserves interrupted proposals, bounds retry amplification and requires verified netem rather than silently falling back. See [the v0.2.0 validation protocol](docs/V020_VALIDATION.md). Historical v0.1.0 results are not v0.2.0 measurements.
