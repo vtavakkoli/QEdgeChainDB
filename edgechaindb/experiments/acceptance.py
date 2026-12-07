@@ -7,6 +7,7 @@ def check_campaign(case,workers,health,verify,database,blocks,devices,proofs):
         if not ok:errors.append(label)
     total=case.events
     require(verify.get("valid") is True,"full ledger verification")
+    require(not health.get("finalizer_error"),"no finalizer failure")
     require(database.get("quick_check")=="ok","SQLite quick_check")
     require(health.get("events")==total,"gateway event count")
     require(health.get("finalized_events")==total,"gateway finalized event count")
@@ -26,6 +27,8 @@ def check_campaign(case,workers,health,verify,database,blocks,devices,proofs):
     proof_count=0;expected_proof_count=0
     for w in workers:
         name=w["device_id"];n=expected.get(name,-1)
+        if case.packet_loss_percent>0 and w.get("requested_packet_loss_mode")=="netem":
+            require(w.get("effective_packet_loss_mode")=="netem" and "netem" in str(w.get("packet_loss_note")),f"{name}: verified network-layer loss")
         require(w.get("status")=="PASS" and w.get("exit_code")==0,f"{name}: worker status")
         require(w.get("events_target")==w.get("events_generated")==w.get("events_delivered")==n and w.get("outbox_remaining")==0,f"{name}: source completeness")
         d=by_device.get(name)

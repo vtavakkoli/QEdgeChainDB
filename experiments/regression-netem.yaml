@@ -1,0 +1,22 @@
+name: QEdgeChainDB v0.2.0 strict Linux network-layer fault validation
+repetitions: 3
+matrix:
+  devices: [5, 20]
+  events: [1000]
+  block_size: [16]
+  authority_thresholds:
+    - {authorities: 4, threshold: 3}
+  packet_loss_percent: [0, 1, 5, 10]
+  outage_seconds: [5, 30]
+execution:
+  image: qedgechaindb:0.2.0
+  packet_loss_mode: netem
+  gateway_start_timeout_seconds: 120
+  run_timeout_seconds: 1800
+  reconnect_grace_seconds: 300
+  worker_request_timeout_seconds: 30
+  cleanup_successful_runs: true
+  retain_failed_containers: false
+  collect_success_logs: true
+  max_latency_samples_per_device: 2000
+  worker_generation_batch: 100

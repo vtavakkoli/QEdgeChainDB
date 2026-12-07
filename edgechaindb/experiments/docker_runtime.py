@@ -161,6 +161,7 @@ class DynamicDockerExperiment:
             "EDGECHAIN_LOG_LEVEL": "WARNING",
             "EDGECHAIN_CLUSTER_CONTROL_ENABLED": "0",
             "EDGECHAIN_EXPERIMENT_RUN_ID": case.run_id,
+            "QEDGECHAIN_ASYNC_SEAL": "1",
         }
 
     def _cleanup_stale_case_resources(self, case: ExperimentCase) -> dict[str, int]:
@@ -305,7 +306,8 @@ class DynamicDockerExperiment:
             reconnect_deadline = case.outage_seconds + self.settings.reconnect_grace_seconds
             for index, event_count in enumerate(distribution, start=1):
                 worker_name = f"{prefix}-device-{index:03d}"
-                cap_add = ["NET_ADMIN"] if self.settings.packet_loss_mode == "netem" and case.packet_loss_percent > 0 else None
+                netem_setup = self.settings.packet_loss_mode == "netem" and case.packet_loss_percent > 0
+                cap_add = ["NET_ADMIN", "SETUID", "SETGID"] if netem_setup else None
                 worker = self.client.containers.run(
                     self.settings.image,
                     ["python", "-m", "edgechaindb.experiments.worker"],
@@ -314,6 +316,7 @@ class DynamicDockerExperiment:
                     network=network.name,
                     cap_drop=["ALL"],
                     cap_add=cap_add,
+                    user="0:0" if netem_setup else "1000:1000",
                     security_opt=["no-new-privileges:true"],
                     labels={"qedgechaindb.experiment": case.run_id, "qedgechaindb.role": "device", "qedgechaindb.device_index": str(index)},
                     environment={
@@ -324,7 +327,8 @@ class DynamicDockerExperiment:
                         "DEVICE_STATE_DIR": "/data",
                         "DEVICE_PACKET_LOSS_PERCENT": str(case.packet_loss_percent),
                         "DEVICE_PACKET_LOSS_MODE": self.settings.packet_loss_mode,
-                        "DEVICE_REQUEST_TIMEOUT": "5",
+                        "QEDGECHAIN_NETEM_SETUP_ROOT": "1" if netem_setup else "0",
+                        "DEVICE_REQUEST_TIMEOUT": str(self.settings.worker_request_timeout_seconds),
                         "DEVICE_RECONNECT_DEADLINE_SECONDS": str(reconnect_deadline),
                         "DEVICE_GENERATION_BATCH": str(self.settings.worker_generation_batch),
                         "DEVICE_MAX_LATENCY_SAMPLES": str(self.settings.max_latency_samples_per_device),
@@ -364,6 +368,13 @@ class DynamicDockerExperiment:
                 if active:
                     time.sleep(1)
             if active:
+                diagnostic = {"active_workers": sorted(active), "worker_count":len(workers)}
+                try:
+                    with httpx.Client(base_url=base_url,timeout=5) as client:
+                        diagnostic["gateway_health"] = client.get("/health").json()
+                except Exception as exc:
+                    diagnostic["health_error"] = str(exc)
+                (run_dir/"timeout-diagnostics.json").write_text(json.dumps(diagnostic,indent=2),encoding="utf-8")
                 raise TimeoutError(f"{len(active)} device workers exceeded {self.settings.run_timeout_seconds}s")
 
             workers_completed_at = time.perf_counter()
@@ -381,27 +392,32 @@ class DynamicDockerExperiment:
                 worker_metrics.append(metrics)
                 if status_code != 0 or metrics.get("status") != "PASS":
                     failed_workers.append(metrics)
+            (run_dir/"worker-metrics.json").write_text(json.dumps(worker_metrics,indent=2),encoding="utf-8")
             if failed_workers:
                 raise RuntimeError(f"{len(failed_workers)} workers failed: {failed_workers[:3]}")
 
             # Seal any partial final block.
             with httpx.Client(base_url=base_url, timeout=60) as client:
-                seal_deadline=time.monotonic()+max(60,min(1800,case.events/20))
+                # In asynchronous lab mode, full blocks drain in the dedicated
+                # finalizer. Only seal a partial tail after all workers finish.
+                seal_deadline=deadline
                 while True:
                     if time.monotonic()>seal_deadline:
-                        raise TimeoutError("final block sealing exceeded deadline")
-                    response=client.get("/stats")
+                        raise TimeoutError("delivery plus finalization exceeded original run deadline")
+                    response=client.get("/health")
                     response.raise_for_status()
                     stats=response.json()
-                    pending = int(stats.get("pending_events", 0))
-                    if pending <= 0:
+                    pending=int(stats["pending_events"])
+                    if stats.get("finalizer_error"):
+                        raise RuntimeError(f"automatic finalization failed: {stats['finalizer_error']}")
+                    if pending==0 and stats.get("open_proposal") is None:
                         break
-                    response = client.post("/blocks/seal", params={"max_events": min(case.block_size, pending)})
-                    response.raise_for_status()
-                    updated=client.get("/stats")
-                    updated.raise_for_status()
-                    if int(updated.json()["pending_events"])>=pending:
-                        raise RuntimeError("block sealing made no progress")
+                    if 0<pending<case.block_size and stats.get("open_proposal") is None:
+                        response=client.post("/blocks/seal",params={"max_events":pending})
+                        response.raise_for_status()
+                    else:
+                        time.sleep(.1)
+                finalized_at=time.perf_counter()
                 verify = client.get("/verify", timeout=max(60.0, min(600.0, case.events / 1000))).json()
                 blocks = client.get("/blocks").json()
                 database_info = client.get("/database/info", params={"quick_check": "true"}).json()
@@ -466,9 +482,18 @@ class DynamicDockerExperiment:
                     "device_request_latency_ms_p50_median": round(statistics.median(latency_p50_values), 3) if latency_p50_values else None,
                     "device_request_latency_ms_p95_max": round(max(latency_p95_values), 3) if latency_p95_values else None,
                     "network_errors": network_errors,
+                    "delivery_and_finalization_seconds": round(finalized_at-(gateway_restarted_at or workers_started_at),6),
+                    "finalized_events_per_second": round(delivered/(finalized_at-(gateway_restarted_at or workers_started_at)),3),
+                    "enrollment_attempts": sum(int(w.get("enrollment_attempts",0)) for w in worker_metrics),
+                    "delivery_attempts": sum(int(w.get("delivery_attempts",0)) for w in worker_metrics),
+                    "retryable_http_errors": sum(int(w.get("retryable_http_errors",0)) for w in worker_metrics),
+                    "transport_errors": sum(int(w.get("transport_errors",0)) for w in worker_metrics),
+                    "retry_sleep_seconds": sum(float(w.get("retry_sleep_seconds",0)) for w in worker_metrics),
+                    "duplicate_deliveries": sum(int(w.get("duplicate_deliveries",0)) for w in worker_metrics),
                     "application_packet_drops": packet_drops,
                     "effective_packet_loss_modes": sorted({w.get("effective_packet_loss_mode","unknown") for w in worker_metrics}),
                     "netem_fallback_workers": sum(w.get("requested_packet_loss_mode")=="netem" and w.get("effective_packet_loss_mode")=="application" for w in worker_metrics),
+                    "netem_verified_workers": sum(w.get("effective_packet_loss_mode")=="netem" and "netem" in str(w.get("packet_loss_note")) for w in worker_metrics),
                     "campaign_wall_seconds": round(time.perf_counter()-wall_started,6),
                     "ledger_valid": bool(verify.get("valid")),
                     "quick_check": database_info.get("quick_check"),
@@ -482,7 +507,7 @@ class DynamicDockerExperiment:
                 },
                 "workers": worker_metrics,
                 "notes": [
-                    "Packet loss uses Linux tc netem when available; each worker records an explicit application-level fallback if NET_ADMIN or tc is unavailable.",
+                    "Packet loss uses verified Linux tc netem or explicitly configured application-level fault injection; setup failure never silently falls back.",
                     "Signing energy in worker metrics is a CPU-time estimate; hardware-energy claims require the dedicated RAPL benchmark on supported hardware.",
                 ],
             }

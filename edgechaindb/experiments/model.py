@@ -65,7 +65,7 @@ class ExperimentCase:
 
 @dataclass(frozen=True)
 class ExecutionSettings:
-    image: str = "qedgechaindb:0.1.0"
+    image: str = "qedgechaindb:0.2.0"
     packet_loss_mode: str = "netem"
     gateway_start_timeout_seconds: int = 120
     run_timeout_seconds: int = 7200
@@ -75,6 +75,7 @@ class ExecutionSettings:
     collect_success_logs: bool = False
     max_latency_samples_per_device: int = 10_000
     worker_generation_batch: int = 250
+    worker_request_timeout_seconds: float = 30.0
 
     @classmethod
     def from_mapping(cls, value: dict[str, Any] | None) -> "ExecutionSettings":
@@ -138,6 +139,8 @@ class ExperimentPlan:
             raise ValueError("authority_thresholds cannot be empty")
         for value in self.authority_thresholds:
             value.validate()
+        if self.execution.worker_request_timeout_seconds <= 0:
+            raise ValueError("worker request timeout must be positive")
         if self.execution.packet_loss_mode not in {"netem", "application", "none"}:
             raise ValueError("packet_loss_mode must be netem, application, or none")
         if self.design.type not in {"full_factorial", "balanced_screening"}:

@@ -187,7 +187,7 @@ def main():
         run=root/f"run-{i:03d}"
         try:row=trial(run,n,records,b,e,c,r)
         except Exception as exc:
-            row={"status":"FAIL","rep":r,"devices":n,"batch_size":b,"encrypted":e,"crash":c,"error":f"{type(exc).__name__}: {exc}"}
+            row={"status":"FAIL","rep":r,"seed":2026,"devices":n,"records_per_device":records,"records":n*records,"batch_size":b,"encrypted":e,"crash":c,"authority_count":4,"threshold":3,"block_size":16,"error":f"{type(exc).__name__}: {exc}"}
             run.mkdir(exist_ok=True);(run/"result.json").write_text(json.dumps(row,indent=2))
         rows.append(row);print(json.dumps(row),flush=True)
     fields=list(dict.fromkeys(k for row in rows for k in row))

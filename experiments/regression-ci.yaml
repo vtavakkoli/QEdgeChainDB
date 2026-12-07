@@ -1,0 +1,21 @@
+name: QEdgeChainDB v0.2.0 concurrent single-event quorum regression
+repetitions: 1
+matrix:
+  devices: [8]
+  events: [128]
+  block_size: [1]
+  authority_thresholds:
+    - {authorities: 4, threshold: 3}
+  packet_loss_percent: [1]
+  outage_seconds: [3]
+execution:
+  image: qedgechaindb:0.2.0
+  packet_loss_mode: application
+  gateway_start_timeout_seconds: 90
+  run_timeout_seconds: 300
+  reconnect_grace_seconds: 90
+  worker_request_timeout_seconds: 30
+  cleanup_successful_runs: true
+  retain_failed_containers: false
+  collect_success_logs: true
+  worker_generation_batch: 16

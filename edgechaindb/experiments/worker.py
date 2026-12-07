@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import sqlite3
 import statistics
 import subprocess
@@ -143,6 +144,11 @@ class SharedState:
     duplicate_deliveries: int = 0
     simulated_packet_drops: int = 0
     network_errors: int = 0
+    transport_errors: int = 0
+    retryable_http_errors: int = 0
+    enrollment_attempts: int = 0
+    delivery_attempts: int = 0
+    retry_sleep_seconds: float = 0.0
     signing_cpu_ns: int = 0
     wire_bytes: int = 0
     source_tip: str | None = None
@@ -170,17 +176,42 @@ def _progress_timeout_exceeded(
     return now - last_progress_at >= timeout_seconds
 
 
+def retry_delay(failures: int, randomizer: random.Random) -> float:
+    """Bounded exponential backoff with independent per-device jitter."""
+    upper = min(5.0, 0.25 * 2 ** min(max(failures - 1, 0), 5))
+    return randomizer.uniform(upper / 2, upper)
+
+
+def retryable_status(status: int) -> bool:
+    return status in {408, 425, 429, 500, 502, 503, 504}
+
+
 def _configure_packet_loss(percent: float, mode: str) -> tuple[str, str | None]:
     if percent <= 0 or mode == "none":
         return "none", None
-    if mode == "netem":
-        command = ["tc", "qdisc", "replace", "dev", "eth0", "root", "netem", "loss", f"{percent}%"]
-        try:
-            completed = subprocess.run(command, check=True, capture_output=True, text=True, timeout=10)
-            return "netem", completed.stderr.strip() or None
-        except Exception as exc:
-            return "application", f"netem unavailable; application fallback: {type(exc).__name__}: {exc}"
-    return "application", None
+    if mode == "application":
+        return "application", None
+    if mode != "netem":
+        raise ValueError("unknown packet loss mode")
+    subprocess.run(["tc","qdisc","replace","dev","eth0","root","netem","loss",f"{percent}%"],
+                   check=True,capture_output=True,text=True,timeout=10)
+    observed = subprocess.run(["tc","qdisc","show","dev","eth0"],check=True,
+                              capture_output=True,text=True,timeout=10).stdout.strip()
+    reported=re.search(r"\bloss(?:\s+random)?\s+([0-9.]+)%",observed)
+    if "netem" not in observed or not reported or not math.isclose(float(reported.group(1)),percent,abs_tol=.01):
+        raise RuntimeError(f"requested netem not installed: {observed}")
+    return "netem", observed
+
+
+def _drop_netem_setup_privileges() -> None:
+    if os.getenv("QEDGECHAIN_NETEM_SETUP_ROOT") == "1":
+        if os.getuid() != 0:
+            raise RuntimeError("netem setup must start as root")
+        os.setgroups([])
+        os.setgid(1000)
+        os.setuid(1000)
+        if os.geteuid() != 1000:
+            raise RuntimeError("failed to drop netem setup privileges")
 
 
 def _generator(
@@ -196,6 +227,9 @@ def _generator(
     try:
         batch: list[tuple[int, str, int, int]] = []
         for index in range(1, events + 1):
+            with lock:
+                if shared.error:
+                    break
             cpu_clock = getattr(time, "thread_time_ns", time.process_time_ns)
             cpu_started = cpu_clock()
             event = device.create_event(
@@ -250,10 +284,12 @@ def _sender(
     progress_step: int,
 ) -> None:
     randomizer = random.Random(random_seed)
+    backoff_rng = random.Random(random_seed ^ 0x5EED)
+    consecutive_failures = 0
     enrolled = False
     last_progress = 0
     last_progress_at: float | None = None
-    with httpx.Client(base_url=gateway_url, timeout=request_timeout) as client:
+    with httpx.Client(base_url=gateway_url, timeout=request_timeout, trust_env=False) as client:
         while True:
             with lock:
                 generator_done = shared.generator_done
@@ -264,8 +300,10 @@ def _sender(
             if generator_done and queued == 0:
                 return
             now = time.monotonic()
-            if generator_done and last_progress_at is None:
+            if queued > 0 and last_progress_at is None:
                 last_progress_at = now
+            elif queued == 0:
+                last_progress_at = None
             if (
                 last_progress_at is not None
                 and _progress_timeout_exceeded(
@@ -284,12 +322,15 @@ def _sender(
 
             try:
                 if not enrolled:
+                    with lock:
+                        shared.enrollment_attempts += 1
                     response = client.post(
                         "/devices",
                         json={"device_id": device_id, "public_key": key.public_bytes.hex()},
                     )
                     response.raise_for_status()
                     enrolled = True
+                    consecutive_failures = 0
                     log.info("experiment_device_enrolled", device_id=device_id, key_id=key_id(key.public_bytes))
 
                 row = outbox.peek()
@@ -307,6 +348,7 @@ def _sender(
                 started = time.perf_counter_ns()
                 with lock:
                     shared.submitted_wire_bytes += len(httpx.Request("POST", "http://localhost", json=wire).content)
+                    shared.delivery_attempts += 1
                 response = client.post("/events", json=wire)
                 elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
                 response.raise_for_status()
@@ -316,6 +358,7 @@ def _sender(
                 outbox.acknowledge(int(row["sequence"]))
                 latency.add(elapsed_ms)
                 last_progress_at = time.monotonic()
+                consecutive_failures = 0
                 with lock:
                     shared.delivered += 1
                     shared.duplicate_deliveries += int(bool(value.get("duplicate")))
@@ -324,11 +367,21 @@ def _sender(
                     last_progress = delivered
                     log.info("experiment_delivery_progress", device_id=device_id, delivered=delivered)
             except (httpx.HTTPError, OSError) as exc:
-                enrolled = False
+                # A transient error does not invalidate durable enrollment.
+                if isinstance(exc, httpx.HTTPStatusError):
+                    if not retryable_status(exc.response.status_code):
+                        with lock:
+                            shared.error = f"permanent HTTP {exc.response.status_code}: {exc.response.text[:500]}"
+                        return
+                consecutive_failures += 1
+                delay = retry_delay(consecutive_failures, backoff_rng)
                 with lock:
                     shared.network_errors += 1
-                log.debug("experiment_delivery_waiting_for_network", device_id=device_id, error=f"{type(exc).__name__}: {exc}", buffered=queued)
-                time.sleep(0.1)
+                    shared.transport_errors += int(not isinstance(exc,httpx.HTTPStatusError))
+                    shared.retryable_http_errors += int(isinstance(exc,httpx.HTTPStatusError))
+                    shared.retry_sleep_seconds += delay
+                log.debug("experiment_delivery_waiting_for_network", device_id=device_id, error=f"{type(exc).__name__}: {exc}", buffered=queued, retry_seconds=delay)
+                time.sleep(delay)
             except Exception as exc:
                 with lock:
                     shared.error = f"sender: {type(exc).__name__}: {exc}"
@@ -357,11 +410,14 @@ def run_worker(
         raise ValueError("reconnect_deadline_seconds must be at least one")
     started_wall = time.time()
     started = time.perf_counter()
+    try:
+        effective_loss_mode, loss_note = _configure_packet_loss(packet_loss_percent, packet_loss_mode)
+    finally:
+        _drop_netem_setup_privileges()
     state_dir.mkdir(parents=True, exist_ok=True)
     key = KeyPair.load_or_create(state_dir / "device.key")
     device = DeviceClient(device_id, key)
     outbox = ExperimentOutbox(state_dir / "experiment-outbox.db")
-    effective_loss_mode, loss_note = _configure_packet_loss(packet_loss_percent, packet_loss_mode)
     shared = SharedState()
     lock = threading.Lock()
     latency = Reservoir(max_latency_samples, random_seed)
@@ -421,15 +477,13 @@ def run_worker(
     elapsed = time.perf_counter() - started
     with lock:
         snapshot = SharedState(**shared.__dict__)
-    if snapshot.error:
-        raise RuntimeError(snapshot.error)
-    if snapshot.generated != events or snapshot.delivered != events:
-        raise RuntimeError(
-            f"worker incomplete: generated={snapshot.generated}, delivered={snapshot.delivered}, target={events}"
-        )
+    failure = snapshot.error
+    if not failure and (snapshot.generated != events or snapshot.delivered != events):
+        failure = f"worker incomplete: generated={snapshot.generated}, delivered={snapshot.delivered}, target={events}"
     signing_seconds = snapshot.signing_cpu_ns / 1_000_000_000
     result = {
-        "status": "PASS",
+        "status": "FAIL" if failure else "PASS",
+        "error": failure,
         "device_id": device_id,
         "started_at_epoch": started_wall,
         "completed_at_epoch": time.time(),
@@ -441,6 +495,11 @@ def run_worker(
         "submitted_json_body_bytes_including_retries": snapshot.submitted_wire_bytes,
         "duplicate_deliveries": snapshot.duplicate_deliveries,
         "network_errors": snapshot.network_errors,
+        "transport_errors": snapshot.transport_errors,
+        "retryable_http_errors": snapshot.retryable_http_errors,
+        "enrollment_attempts": snapshot.enrollment_attempts,
+        "delivery_attempts": snapshot.delivery_attempts,
+        "retry_sleep_seconds": snapshot.retry_sleep_seconds,
         "simulated_packet_drops": snapshot.simulated_packet_drops,
         "packet_loss_percent": packet_loss_percent,
         "requested_packet_loss_mode": packet_loss_mode,
@@ -459,6 +518,11 @@ def run_worker(
         "outbox_remaining": outbox.count(),
         "outbox_storage_bytes": outbox.size_bytes(),
     }
+    if effective_loss_mode=="netem":
+        try:
+            result["netem_final_stats"]=subprocess.run(["tc","-s","qdisc","show","dev","eth0"],check=True,capture_output=True,text=True,timeout=10).stdout.strip()
+        except Exception as exc:
+            result["netem_final_stats_error"]=str(exc)
     (state_dir / "metrics.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     log.info("experiment_worker_completed", **{key: value for key, value in result.items() if key not in {"latency"}})
     print(json.dumps(result, sort_keys=True), flush=True)
@@ -493,7 +557,7 @@ def main() -> None:
     parser.add_argument("--random-seed", type=int, default=int(os.getenv("DEVICE_RANDOM_SEED", "1")))
     args = parser.parse_args()
     try:
-        run_worker(
+        result = run_worker(
             device_id=args.device_id,
             gateway_url=args.gateway_url,
             events=args.events,
@@ -507,6 +571,8 @@ def main() -> None:
             cpu_watts=args.cpu_watts,
             random_seed=args.random_seed,
         )
+        if result["status"] != "PASS":
+            raise SystemExit(1)
     except Exception as exc:
         failure = {"status": "FAIL", "device_id": args.device_id, "error": f"{type(exc).__name__}: {exc}"}
         Path(args.state_dir).mkdir(parents=True, exist_ok=True)

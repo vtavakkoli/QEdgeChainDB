@@ -92,6 +92,24 @@ async def serve_dual_port(
         database_path=database_path,
     )
 
+    # Exactly one finalizer for both listeners; never use competing lifespan
+    # hooks on the shared application. Each proposal still uses the same quorum.
+    finalizer_stop = asyncio.Event()
+    async def finalize_loop():
+        while not finalizer_stop.is_set():
+            try:
+                progressed = await asyncio.to_thread(app.state.background_seal_step)
+            except Exception as exc:
+                app.state.finalizer_error=f"{type(exc).__name__}: {exc}"
+                log.error("background_finalization_failed",error=app.state.finalizer_error,exc_info=True)
+                return
+            if not progressed:
+                try:
+                    await asyncio.wait_for(finalizer_stop.wait(),timeout=.05)
+                except asyncio.TimeoutError:
+                    pass
+    finalizer_task = asyncio.create_task(finalize_loop(),name="qedgechain-finalizer") if app.state.async_seal else None
+
     api_task = asyncio.create_task(api_server.serve(), name="edgechain-api-listener")
     monitor_task = asyncio.create_task(
         monitor_server.serve(), name="edgechain-monitor-listener"
@@ -112,6 +130,9 @@ async def serve_dual_port(
     api_server.should_exit = True
     monitor_server.should_exit = True
     await asyncio.gather(*pending, return_exceptions=True)
+    finalizer_stop.set()
+    if finalizer_task is not None:
+        await finalizer_task
 
     if unexpected and not (api_server.should_exit and monitor_server.should_exit):
         raise RuntimeError("; ".join(unexpected))

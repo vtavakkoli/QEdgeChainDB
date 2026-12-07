@@ -8,7 +8,7 @@ x-json-logging:
       max-file: '5'
 x-device-common:
   logging: *id001
-  image: qedgechaindb:0.1.0
+  image: qedgechaindb:0.2.0
   build: &id002
     context: .
     dockerfile: Dockerfile
@@ -60,7 +60,7 @@ x-device-common:
 services:
   gateway:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build:
       context: .
       dockerfile: Dockerfile
@@ -128,7 +128,7 @@ services:
       start_period: 5s
   device-01:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -159,7 +159,7 @@ services:
     - device-01-data:/data
   device-02:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -190,7 +190,7 @@ services:
     - device-02-data:/data
   device-03:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -221,7 +221,7 @@ services:
     - device-03-data:/data
   device-04:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -252,7 +252,7 @@ services:
     - device-04-data:/data
   device-05:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -283,7 +283,7 @@ services:
     - device-05-data:/data
   device-06:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -314,7 +314,7 @@ services:
     - device-06-data:/data
   device-07:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -345,7 +345,7 @@ services:
     - device-07-data:/data
   device-08:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -376,7 +376,7 @@ services:
     - device-08-data:/data
   device-09:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -407,7 +407,7 @@ services:
     - device-09-data:/data
   device-10:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -438,7 +438,7 @@ services:
     - device-10-data:/data
   device-11:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -469,7 +469,7 @@ services:
     - device-11-data:/data
   device-12:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -500,7 +500,7 @@ services:
     - device-12-data:/data
   device-13:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -531,7 +531,7 @@ services:
     - device-13-data:/data
   device-14:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -562,7 +562,7 @@ services:
     - device-14-data:/data
   device-15:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -593,7 +593,7 @@ services:
     - device-15-data:/data
   device-16:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -624,7 +624,7 @@ services:
     - device-16-data:/data
   device-17:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -655,7 +655,7 @@ services:
     - device-17-data:/data
   device-18:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -686,7 +686,7 @@ services:
     - device-18-data:/data
   device-19:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -717,7 +717,7 @@ services:
     - device-19-data:/data
   device-20:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id002
     command: *id003
     restart: unless-stopped
@@ -748,7 +748,7 @@ services:
     - device-20-data:/data
   run:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build:
       context: .
       dockerfile: Dockerfile
@@ -827,7 +827,7 @@ services:
       start_period: 5s
   test:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build:
       context: .
       dockerfile: Dockerfile
@@ -870,7 +870,7 @@ services:
     - edgechain-net
   validation:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build:
       context: .
       dockerfile: Dockerfile
@@ -901,7 +901,7 @@ services:
     - ./result/validation:/app/result/validation
   experiment:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: &id010
       context: .
       dockerfile: Dockerfile
@@ -939,7 +939,7 @@ services:
     - /var/run/docker.sock:/var/run/docker.sock
   experment:
     logging: *id001
-    image: qedgechaindb:0.1.0
+    image: qedgechaindb:0.2.0
     build: *id010
     profiles:
     - experment
