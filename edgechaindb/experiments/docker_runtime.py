@@ -161,6 +161,7 @@ class DynamicDockerExperiment:
             "EDGECHAIN_LOG_LEVEL": "WARNING",
             "EDGECHAIN_CLUSTER_CONTROL_ENABLED": "0",
             "EDGECHAIN_EXPERIMENT_RUN_ID": case.run_id,
+            "QEDGECHAIN_ASYNC_SEAL": "1",
         }
 
     def _cleanup_stale_case_resources(self, case: ExperimentCase) -> dict[str, int]:
@@ -397,22 +398,26 @@ class DynamicDockerExperiment:
 
             # Seal any partial final block.
             with httpx.Client(base_url=base_url, timeout=60) as client:
-                seal_deadline=time.monotonic()+max(60,min(1800,case.events/20))
+                # In asynchronous lab mode, full blocks drain in the dedicated
+                # finalizer. Only seal a partial tail after all workers finish.
+                seal_deadline=deadline
                 while True:
                     if time.monotonic()>seal_deadline:
-                        raise TimeoutError("final block sealing exceeded deadline")
-                    response=client.get("/stats")
+                        raise TimeoutError("delivery plus finalization exceeded original run deadline")
+                    response=client.get("/health")
                     response.raise_for_status()
                     stats=response.json()
-                    pending = int(stats.get("pending_events", 0))
-                    if pending <= 0:
+                    pending=int(stats["pending_events"])
+                    if stats.get("finalizer_error"):
+                        raise RuntimeError(f"automatic finalization failed: {stats['finalizer_error']}")
+                    if pending==0 and stats.get("open_proposal") is None:
                         break
-                    response = client.post("/blocks/seal", params={"max_events": min(case.block_size, pending)})
-                    response.raise_for_status()
-                    updated=client.get("/stats")
-                    updated.raise_for_status()
-                    if int(updated.json()["pending_events"])>=pending:
-                        raise RuntimeError("block sealing made no progress")
+                    if 0<pending<case.block_size and stats.get("open_proposal") is None:
+                        response=client.post("/blocks/seal",params={"max_events":pending})
+                        response.raise_for_status()
+                    else:
+                        time.sleep(.1)
+                finalized_at=time.perf_counter()
                 verify = client.get("/verify", timeout=max(60.0, min(600.0, case.events / 1000))).json()
                 blocks = client.get("/blocks").json()
                 database_info = client.get("/database/info", params={"quick_check": "true"}).json()
@@ -477,6 +482,7 @@ class DynamicDockerExperiment:
                     "device_request_latency_ms_p50_median": round(statistics.median(latency_p50_values), 3) if latency_p50_values else None,
                     "device_request_latency_ms_p95_max": round(max(latency_p95_values), 3) if latency_p95_values else None,
                     "network_errors": network_errors,
+                    "delivery_and_finalization_seconds": round(finalized_at-(gateway_restarted_at or workers_started_at),6),
                     "enrollment_attempts": sum(int(w.get("enrollment_attempts",0)) for w in worker_metrics),
                     "delivery_attempts": sum(int(w.get("delivery_attempts",0)) for w in worker_metrics),
                     "retryable_http_errors": sum(int(w.get("retryable_http_errors",0)) for w in worker_metrics),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import os
+import sqlite3
 from pathlib import Path
 import threading
 import time
@@ -138,6 +139,10 @@ def create_app(
     app.state.authority_count = authority_count
     app.state.quorum_threshold = quorum_threshold
     app.state.seal_lock = threading.Lock()
+    app.state.async_seal = os.getenv('QEDGECHAIN_ASYNC_SEAL') == '1'
+    if app.state.async_seal and (os.getenv('QEDGECHAIN_LAB_MODE') != '1' or pinned_members):
+        raise RuntimeError('asynchronous lab finalization requires co-located lab authorities')
+    app.state.finalizer_error = None
     app.state.cluster_controller = DockerClusterController(enabled=False) if os.getenv("QEDGECHAIN_LAB_MODE") != "1" else DockerClusterController()
     app.state.result_dir = Path(os.getenv("EDGECHAIN_RESULT_DIR", "result"))
     app.state.started_monotonic = time.monotonic()
@@ -157,14 +162,23 @@ def create_app(
     )
 
     def propose_and_finalize(max_events: int) -> dict[str, Any]:
-        result = ledger.propose_block(
-            app.state.node_id,
-            app.state.node_key.private_key,
-            max_events=max_events,
-        )
+        existing = database.proposed_block()
+        # A crash can persist a proposal before all local signatures arrive.
+        # Resume the same proposal, never create a competing block at its height.
+        if existing is not None and not pinned_members and os.getenv("QEDGECHAIN_LAB_MODE")=="1":
+            result={"height":existing["height"],"block_hash":existing["block_hash"].hex(),"event_count":existing["event_count"],"merkle_root":existing["merkle_root"].hex(),"status":existing["status"]}
+        else:
+            result = ledger.propose_block(
+                app.state.node_id,
+                app.state.node_key.private_key,
+                max_events=max_events,
+            )
         status = str(result["status"])
         if status != "finalized":
-            for authority_id, authority_key in app.state.authority_keys[1:]:
+            already={row["authority_id"] for row in database.block_signatures(int(result["height"]))}
+            for authority_id, authority_key in app.state.authority_keys:
+                if authority_id in already:
+                    continue
                 status = ledger.sign_block(
                     int(result["height"]), authority_id, authority_key.private_key
                 )
@@ -183,6 +197,17 @@ def create_app(
                 else None
             )
         return result
+
+    def background_seal_step() -> bool:
+        with app.state.seal_lock:
+            if database.proposed_block() is None and database.pending_count()<app.state.batch_size:
+                return False
+            result=propose_and_finalize(app.state.batch_size)
+            if result["status"]!="finalized":
+                raise RuntimeError("lab quorum failed to finalize")
+            return True
+
+    app.state.background_seal_step=background_seal_step
 
     @app.middleware("http")
     async def request_log_middleware(request: Request, call_next):
@@ -262,6 +287,8 @@ def create_app(
             "uptime_seconds": round(time.monotonic() - app.state.started_monotonic, 3),
             **database.statistics(),
             "open_proposal": open_proposal,
+            "async_seal": app.state.async_seal,
+            "finalizer_error": app.state.finalizer_error,
             "cluster_control_available": app.state.cluster_controller.available,
             "authority_count": app.state.authority_count,
             "quorum_threshold": app.state.quorum_threshold,
@@ -331,6 +358,8 @@ def create_app(
                 device_id=value.device_id,
                 error=f"{type(exc).__name__}: {exc}",
             )
+            if isinstance(exc,sqlite3.OperationalError) and ("locked" in str(exc).lower() or "busy" in str(exc).lower()):
+                raise HTTPException(status_code=503,detail="database temporarily busy") from exc
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/events", status_code=202)
@@ -349,11 +378,11 @@ def create_app(
                 duplicate=accepted.get("duplicate", False),
                 event_hash=accepted.get("event_hash"),
             )
-            if database.pending_count() >= app.state.batch_size:
+            if not app.state.async_seal and (database.pending_count() >= app.state.batch_size or (not pinned_members and database.proposed_block() is not None)):
                 with app.state.seal_lock:
                     if (
-                        database.pending_count() >= app.state.batch_size
-                        and database.proposed_block() is None
+                        (database.pending_count() >= app.state.batch_size and database.proposed_block() is None)
+                        or (not pinned_members and database.proposed_block() is not None)
                     ):
                         accepted["block"] = propose_and_finalize(app.state.batch_size)
                         gateway_log.info(
@@ -369,6 +398,8 @@ def create_app(
                 event_type=value.event_type,
                 error=f"{type(exc).__name__}: {exc}",
             )
+            if isinstance(exc,sqlite3.OperationalError) and ("locked" in str(exc).lower() or "busy" in str(exc).lower()):
+                raise HTTPException(status_code=503,detail="database temporarily busy") from exc
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/events/signed-batch",status_code=202)
@@ -389,9 +420,10 @@ def create_app(
                 results.append(ledger.accept_event(SignedEvent.from_wire(item.model_dump())))
             except Exception:
                 return {"accepted_count":len(results),"results":results,"complete":False,"error":"event rejected"}
-        with app.state.seal_lock:
-            if database.pending_count() >= app.state.batch_size and database.proposed_block() is None:
-                propose_and_finalize(app.state.batch_size)
+        if not app.state.async_seal:
+            with app.state.seal_lock:
+                if (database.pending_count() >= app.state.batch_size and database.proposed_block() is None) or (not pinned_members and database.proposed_block() is not None):
+                    propose_and_finalize(app.state.batch_size)
         return {"accepted_count":len(results),"results":results,"complete":True}
 
     @app.post("/blocks/seal")

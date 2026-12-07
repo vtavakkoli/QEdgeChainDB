@@ -7,6 +7,7 @@ def check_campaign(case,workers,health,verify,database,blocks,devices,proofs):
         if not ok:errors.append(label)
     total=case.events
     require(verify.get("valid") is True,"full ledger verification")
+    require(not health.get("finalizer_error"),"no finalizer failure")
     require(database.get("quick_check")=="ok","SQLite quick_check")
     require(health.get("events")==total,"gateway event count")
     require(health.get("finalized_events")==total,"gateway finalized event count")
