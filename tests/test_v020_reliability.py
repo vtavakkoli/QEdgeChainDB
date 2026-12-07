@@ -72,3 +72,30 @@ def test_iptables_is_explicit_and_verified(monkeypatch):
         worker._configure_packet_loss(1,"iptables")
     with pytest.raises(ValueError,match="explicit"):
         worker._configure_packet_loss(5,"none")
+
+def test_network_preflight_stops_before_workloads_and_records_error(tmp_path):
+    import json
+    from edgechaindb.experiments.docker_runtime import DynamicDockerExperiment
+    from edgechaindb.experiments.model import ExecutionSettings
+    removed=[]
+    network=SimpleNamespace(name="probe-net",remove=lambda:removed.append("network"))
+    class Container:
+        def wait(self,**kwargs): return {"StatusCode":1}
+        def logs(self,**kwargs): return b"tc: Specified qdisc kind is unknown"
+        def remove(self,**kwargs): removed.append("worker")
+    runtime=object.__new__(DynamicDockerExperiment)
+    runtime.settings=ExecutionSettings(packet_loss_mode="netem")
+    runtime.result_root=tmp_path
+    calls=[]
+    def run(*args,**kwargs):
+        calls.append(kwargs)
+        return Container()
+    runtime.client=SimpleNamespace(networks=SimpleNamespace(create=lambda *a,**k:network),
+                                   containers=SimpleNamespace(run=run))
+    with pytest.raises(RuntimeError,match="Specified qdisc kind is unknown"):
+        runtime.preflight_network([SimpleNamespace(packet_loss_percent=1),SimpleNamespace(packet_loss_percent=5)])
+    evidence=json.loads((tmp_path/"network-preflight.json").read_text())
+    assert evidence["status"]=="FAIL" and len(evidence["probes"])==1
+    assert "Specified qdisc kind is unknown" in evidence["probes"][0]["output"]
+    assert calls[0]["network"]=="probe-net" and calls[0]["cap_add"]==["NET_ADMIN","SETUID","SETGID"]
+    assert removed==["worker","network"]

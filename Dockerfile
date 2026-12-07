@@ -9,7 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
-COPY pyproject.toml README.md Dockerfile LICENSE NOTICE ./
+COPY pyproject.toml README.md Dockerfile ./
+COPY LICENSE NOTICE ./
 COPY LICENSES ./LICENSES
 COPY edgechaindb ./edgechaindb
 COPY tests ./tests
